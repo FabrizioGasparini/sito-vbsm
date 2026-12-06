@@ -24,6 +24,11 @@ export function mount(root) {
 
   const VBSM_LOGO = "/api/post/assets/loghi/vbsm.png";
   const RECENT_DAYS = 21;
+  /** Data di oggi nel fuso locale, nel formato delle partite ("2026-12-06") */
+  const localDateKey = () => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  };
   const ICON = {
     home: '<svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7M5 10v10h14V10"/></svg>',
     away: '<svg viewBox="0 0 24 24"><path d="M3 12h13M12 7l5 5-5 5M20 4v16"/></svg>',
@@ -679,7 +684,11 @@ export function mount(root) {
         <div class="m-opp">${esc(opp.title)}</div>
         <div class="m-meta">${casa ? ICON.home : ICON.away}${casa ? "Casa" : "Trasferta"} · ${wd}${m.time ? ` ${m.time}` : ""}${squadra ? ` · ${esc(squadra)}` : ""}</div>
       </div>
-      <div class="m-res"><span class="m-score">${v}-${o}</span><span class="m-wl ${v > o ? "w" : "l"}">${v > o ? "V" : "P"}</span></div>`;
+      <div class="m-res">${
+        m.played
+          ? `<span class="m-score">${v}-${o}</span><span class="m-wl ${v > o ? "w" : "l"}">${v > o ? "V" : "P"}</span>`
+          : `<span class="m-pending" title="Risultato non pubblicato: lo inserisci tu">Senza risultato</span>`
+      }</div>`;
     el.onclick = () => selectMatch(m);
     return el;
   }
@@ -695,7 +704,9 @@ export function mount(root) {
     const idx = post.squadraIdx;
     $("#champLink").hidden = idx < 0 || !matches.length;
     const limit = new Date(Date.now() - RECENT_DAYS * 864e5).toISOString().slice(0, 10);
-    const list = matches.filter((m) => m.played && (idx >= 0 ? squadraOf(m) === idx : m.date >= limit));
+    // Anche le gare già giocate senza risultato pubblicato (capita spesso nel CSI): il punteggio si inserisce a mano
+    const today = localDateKey();
+    const list = matches.filter((m) => (m.played || m.date <= today) && (idx >= 0 ? squadraOf(m) === idx : m.date >= limit));
 
     if (!list.length) {
       const s = config.squadre[idx];
@@ -774,11 +785,17 @@ export function mount(root) {
     post.date = m.date;
     post.lato = m.home_team.is_vbsm ? "casa" : "fuori";
     const opp = oppTeamOf(m);
-    post.sets = m.sets.map(([h, a]) => (post.lato === "casa" ? [h, a] : [a, h]));
+    post.sets = m.played
+      ? m.sets.map(([h, a]) => (post.lato === "casa" ? [h, a] : [a, h]))
+      : [["", ""], ["", ""], ["", ""]];
     fillVbsmForm();
     renderSets();
     await setOpponent(opp.title, opp.logo);
     $$(".match").forEach((el) => el.classList.toggle("active", el.dataset.id === m.id));
+    if (!m.played) {
+      toast("Risultato non pubblicato: inserisci i parziali dei set");
+      $("#setsGrid input")?.focus();
+    }
   }
 
   /** Cambiando squadra si riparte da zero con partita e avversario */
