@@ -292,9 +292,22 @@ export function mount(root) {
 
   const STEPS = ["stepTeam", "stepMatch", "stepOpp", "stepPhoto"];
   let currentStep = 0;
+  const sheetOpen = () => !$("#sheet").hidden;
+
+  function openSheet() {
+    $("#sheet").hidden = false;
+    root.classList.add("sheet-open");
+    $$("#stepper button").forEach((b, k) => b.classList.toggle("on", k === currentStep));
+  }
+  function closeSheet() {
+    $("#sheet").hidden = true;
+    root.classList.remove("sheet-open");
+    $$("#stepper button").forEach((b) => b.classList.remove("on"));
+  }
 
   function goStep(i) {
     currentStep = Math.max(0, Math.min(STEPS.length - 1, i));
+    openSheet();
     STEPS.forEach((id, k) => $(`#${id}`).classList.toggle("current", k === currentStep));
     $$("#stepper button").forEach((b, k) => b.classList.toggle("on", k === currentStep));
     $("#stepBack").disabled = currentStep === 0;
@@ -303,10 +316,6 @@ export function mount(root) {
       ? `<svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Scarica`
       : `Avanti<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>`;
     $(".panel-scroll").scrollTop = 0;
-    // sul telefono la lista è sotto l'anteprima: si torna all'inizio dei passaggi
-    if (window.matchMedia("(max-width: 900px)").matches && $("#stepper").getBoundingClientRect().top < 0) {
-      $("#stepper").scrollIntoView({ behavior: "smooth", block: "start" });
-    }
   }
 
   function syncStepper() {
@@ -324,7 +333,18 @@ export function mount(root) {
     $$("#stepper button").forEach((b, k) => b.classList.toggle("done", $(`#${STEPS[k]}`).classList.contains("done")));
   }
 
-  $$("#stepper button").forEach((b) => (b.onclick = () => goStep(+b.dataset.step)));
+  // un secondo clic sulla stessa voce chiude il pannello
+  $$("#stepper button").forEach(
+    (b) => (b.onclick = () => (sheetOpen() && currentStep === +b.dataset.step ? closeSheet() : goStep(+b.dataset.step)))
+  );
+  $("#sheetClose").onclick = closeSheet;
+  on(document, "keydown", (e) => {
+    if (e.key === "Escape" && sheetOpen() && !document.querySelector(".vbsm-post dialog[open]")) closeSheet();
+  });
+  // clic sullo sfondo, fuori dal post e dal pannello: si chiude
+  on($(".stage"), "pointerdown", (e) => {
+    if (e.target === e.currentTarget || e.target.classList.contains("canvas-wrap")) closeSheet();
+  });
   $("#stepBack").onclick = () => goStep(currentStep - 1);
   $("#stepNext").onclick = () => (currentStep === STEPS.length - 1 ? $("#save").click() : goStep(currentStep + 1));
 
@@ -1416,8 +1436,84 @@ export function mount(root) {
       cy: ((p1.y + p2.y) / 2 - r.top) * k,
     };
   }
+  // Zone del post (coordinate del template 1080×1350): clic = apre il passaggio giusto
+  const SPOTS = {
+    photo: { x: 0, y: 0, w: 1080, h: 800 },
+    title: { x: 90, y: 805, w: 900, h: 90 },
+    result: { x: 255, y: 895, w: 570, h: 215 },
+    homeLogo: { x: 30, y: 905, w: 225, h: 205 },
+    awayLogo: { x: 825, y: 905, w: 225, h: 205 },
+    homeName: { x: 150, y: 1110, w: 330, h: 85 },
+    awayName: { x: 600, y: 1110, w: 330, h: 85 },
+    sponsor: { x: 300, y: 1195, w: 480, h: 150 },
+  };
+  function spotAt({ x, y }) {
+    for (const [k, r] of Object.entries(SPOTS)) if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) return k;
+    return null;
+  }
+  /** Lato VBSM o avversario per le zone "home"/"away" */
+  const spotSide = (k) => (k.startsWith("home") === (post.lato === "casa") ? "vbsm" : "opp");
+  function spotLabel(k) {
+    if (!k) return "";
+    if (k === "photo") return post.photo ? "Trascina per inquadrare · clic per gli strumenti" : "Carica la foto";
+    if (k === "title") return "Squadra e titolo";
+    if (k === "result") return "Parziali";
+    if (k === "sponsor") return "Sponsor";
+    if (k.endsWith("Logo")) return spotSide(k) === "vbsm" ? "Squadra VBSM" : "Logo avversario";
+    return spotSide(k) === "vbsm" ? "Nome sul post" : "Nome avversario";
+  }
+  function showSpot(k) {
+    const hot = $("#hot");
+    if (!k || (k === "photo" && pointers.size)) return (hot.hidden = true);
+    const r = SPOTS[k];
+    Object.assign(hot.style, {
+      left: `${(r.x / W) * 100}%`,
+      top: `${(r.y / canvas.height) * 100}%`,
+      width: `${(r.w / W) * 100}%`,
+      height: `${(r.h / canvas.height) * 100}%`,
+    });
+    hot.classList.toggle("below", r.y < 60);
+    $("#hotLabel").textContent = spotLabel(k);
+    hot.hidden = false;
+  }
+  function showVbsmDetails() {
+    const d = $("#vbsmDetails");
+    if (post.squadraIdx >= 0 && d.hidden) $("#toggleDetails").click();
+  }
+  function openSpot(k) {
+    $("#hot").hidden = true;
+    if (k === "photo") return goStep(3);
+    if (k === "result") {
+      goStep(2);
+      return setTimeout(() => $("#setsGrid input")?.focus({ preventScroll: true }), 60);
+    }
+    if (k === "title" || k === "sponsor") {
+      goStep(0);
+      showVbsmDetails();
+      const field = k === "title" ? $("#categoria") : $("#sponsor");
+      return setTimeout(() => field?.scrollIntoView({ block: "center", behavior: "smooth" }), 60);
+    }
+    if (spotSide(k) === "vbsm") {
+      goStep(0);
+      if (k.endsWith("Name")) {
+        showVbsmDetails();
+        setTimeout(() => $("#vbsmLines")?.scrollIntoView({ block: "center", behavior: "smooth" }), 60);
+      }
+      return;
+    }
+    goStep(2);
+    if (k.endsWith("Name") && post.opp.name) $(".more").open = true;
+  }
+
+  let tap = null;
   on(canvas, "pointerdown", (e) => {
-    if (!post.photo) return $("#photoInput").click();
+    const k = spotAt(canvasPoint(e));
+    tap = pointers.size ? null : { id: e.pointerId, x: e.clientX, y: e.clientY, k };
+    if (k !== "photo") return;
+    if (!post.photo) {
+      tap = null;
+      return $("#photoInput").click();
+    }
     try {
       canvas.setPointerCapture(e.pointerId);
     } catch {
@@ -1428,6 +1524,8 @@ export function mount(root) {
     if (pointers.size === 2) pinch = pinchInfo();
   });
   on(canvas, "pointermove", (e) => {
+    if (tap && tap.id === e.pointerId && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 6) tap = null;
+    if (e.pointerType === "mouse" && !pointers.size) showSpot(spotAt(canvasPoint(e)));
     const prev = pointers.get(e.pointerId);
     if (!prev || !post.photo) return;
     const k = canvasPoint(e).k;
@@ -1452,8 +1550,24 @@ export function mount(root) {
     if (pointers.size < 2) pinch = null;
     if (!pointers.size) canvas.classList.remove("dragging");
   };
-  on(canvas, "pointerup", endPointer);
-  on(canvas, "pointercancel", endPointer);
+  // il pannello si apre al "click" (dopo il rilascio): sul telefono il tocco non finisce sul pannello appena aperto
+  let tapSpot = null;
+  on(canvas, "pointerup", (e) => {
+    const t = tap;
+    tap = null;
+    endPointer(e);
+    tapSpot = t && t.id === e.pointerId ? t.k : null;
+  });
+  on(canvas, "click", () => {
+    const k = tapSpot;
+    tapSpot = null;
+    if (k) openSpot(k);
+  });
+  on(canvas, "pointerleave", () => ($("#hot").hidden = true));
+  on(canvas, "pointercancel", (e) => {
+    tap = null;
+    endPointer(e);
+  });
   on(
     canvas,
     "wheel",
@@ -1868,7 +1982,6 @@ export function mount(root) {
     renderStorico();
   };
   $("#storicoBtn").onclick = openStorico;
-  $("#storicoBtnM").onclick = openStorico;
   $("#storicoClose").onclick = () => $("#storicoDlg").close();
   $("#storicoSearch").oninput = renderStorico;
 
@@ -2043,10 +2156,8 @@ export function mount(root) {
     const week = mode === "settimana";
     $$("#modeSwitch button").forEach((b) => b.classList.toggle("on", b.dataset.mode === mode));
     $("#weekView").hidden = !week;
-    $("#weekFoot").hidden = !week;
     $("#stepper").hidden = week;
-    $(".panel-scroll").hidden = week;
-    $(".step-nav").hidden = week;
+    closeSheet();
     root.classList.toggle("week-mode", week);
     if (!week) weekActiveId = null;
     renderWeek();
@@ -2267,7 +2378,7 @@ export function mount(root) {
   async function refreshPush() {
     const sub = await currentSubscription().catch(() => null);
     const active = Boolean(sub) && Notification.permission === "granted";
-    for (const b of [$("#pushBtn"), $("#pushBtnM")]) b.classList.toggle("on", active);
+    $("#pushBtn").classList.toggle("on", active);
     if (!$("#pushDlg").open) return active;
     const state = $("#pushState");
     const hint = $("#pushHint");
@@ -2302,7 +2413,6 @@ export function mount(root) {
     refreshPush();
   };
   $("#pushBtn").onclick = openPush;
-  $("#pushBtnM").onclick = openPush;
   $("#pushClose").onclick = () => $("#pushDlg").close();
 
   $("#pushToggle").onclick = async () => {
@@ -2407,6 +2517,9 @@ export function mount(root) {
     fillVbsmForm();
     renderSets();
     refreshOpponentLogo();
+    $("#canvasHint").textContent = window.matchMedia("(hover: hover)").matches
+      ? "Clicca su una parte del post per modificarla · trascina la foto per inquadrarla"
+      : "Tocca una parte del post per modificarla";
     goStep(0);
     loadStorico().then(() => {
       renderMatches();

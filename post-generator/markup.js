@@ -1,37 +1,58 @@
 // Struttura HTML del generatore di post (montata da app/admin/post/page.tsx)
 export const MARKUP = `
 <div class="app">
-    <aside class="panel">
-      <header class="brand">
+    <header class="topbar">
+      <div class="brand">
         <img src="/api/post/assets/loghi/vbsm.png" alt="" />
-        <div class="brand-text">
-          <h1>Matchday</h1>
-          <p>Post risultati · Volleyball San Martino</p>
-        </div>
-        <div class="brand-actions">
-          <button class="icon-btn" id="storicoBtn" title="Post fatti"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2"/></svg></button>
-          <button class="icon-btn" id="pushBtn" title="Avvisi vittorie sul telefono"><svg viewBox="0 0 24 24"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10.3 20a2 2 0 0 0 3.4 0"/></svg></button>
-          <a class="back-link" href="/admin"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>Admin</a>
-        </div>
-      </header>
+        <h1>Matchday</h1>
+      </div>
       <div class="mode-switch" id="modeSwitch" role="tablist">
         <button data-mode="singolo" class="on" role="tab"><svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/></svg>Post singolo</button>
         <button data-mode="settimana" role="tab"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Settimana<span class="m-count" id="weekCount"></span></button>
       </div>
-      <div class="week-view" id="weekView" hidden>
-        <div class="week-nav">
-          <button class="icon-btn" id="weekPrev" title="Settimana precedente"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
-          <div class="week-label"><b id="weekLabel"></b><small id="weekSub"></small></div>
-          <button class="icon-btn" id="weekNext" title="Settimana successiva"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
+      <div class="top-actions">
+        <button class="icon-btn" id="storicoBtn" title="Post fatti" aria-label="Post fatti"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2"/></svg></button>
+        <button class="icon-btn" id="pushBtn" title="Avvisi vittorie sul telefono" aria-label="Avvisi vittorie"><svg viewBox="0 0 24 24"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10.3 20a2 2 0 0 0 3.4 0"/></svg></button>
+        <div class="toolbar">
+          <span class="file-hint" id="fileHint"></span>
+          <button class="btn desktop-only" id="copy"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V4H4v12h4"/></svg>Copia</button>
+          <button class="btn mobile-only" id="share" hidden><svg viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5M5 13v7h14v-7"/></svg>Condividi</button>
+          <button class="btn ig-btn" id="igOpen"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r=".6" fill="currentColor"/></svg>Instagram</button>
+          <button class="btn primary" id="save"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Scarica</button>
         </div>
-        <div class="week-list" id="weekList"></div>
+        <a class="back-link" href="/admin" title="Torna all'area admin"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg><span>Admin</span></a>
       </div>
-      <nav class="stepper" id="stepper" aria-label="Passaggi">
-        <button data-step="0"><span class="num">1</span><span class="st-text"><b>Squadra</b><small id="sumTeam">Da scegliere</small></span></button>
-        <button data-step="1"><span class="num">2</span><span class="st-text"><b>Partita</b><small id="sumMatch">Da scegliere</small></span></button>
-        <button data-step="2"><span class="num">3</span><span class="st-text"><b>Risultato</b><small id="sumOpp">—</small></span></button>
-        <button data-step="3"><span class="num">4</span><span class="st-text"><b>Foto</b><small id="sumPhoto">Da caricare</small></span></button>
-      </nav>
+    </header>
+    <nav class="stepper" id="stepper" aria-label="Parti del post">
+      <button data-step="0"><span class="num">1</span><span class="st-text"><b>Squadra</b><small id="sumTeam">Da scegliere</small></span></button>
+      <button data-step="1"><span class="num">2</span><span class="st-text"><b>Partita</b><small id="sumMatch">Da scegliere</small></span></button>
+      <button data-step="2"><span class="num">3</span><span class="st-text"><b>Risultato</b><small id="sumOpp">—</small></span></button>
+      <button data-step="3"><span class="num">4</span><span class="st-text"><b>Foto</b><small id="sumPhoto">Da caricare</small></span></button>
+    </nav>
+    <div class="week-view" id="weekView" hidden>
+      <div class="week-nav">
+        <button class="icon-btn" id="weekPrev" title="Settimana precedente" aria-label="Settimana precedente"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
+        <div class="week-label"><b id="weekLabel"></b><small id="weekSub"></small></div>
+        <button class="icon-btn" id="weekNext" title="Settimana successiva" aria-label="Settimana successiva"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
+      </div>
+      <div class="week-list" id="weekList"></div>
+      <div class="week-foot" id="weekFoot">
+        <button class="btn primary" id="weekExport"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span id="weekExportLabel">Scarica tutte</span></button>
+      </div>
+    </div>
+    <main class="stage">
+      <div class="canvas-wrap">
+        <div class="canvas-box" id="canvasBox">
+          <canvas id="canvas" width="1080" height="1350"></canvas>
+          <div class="hot" id="hot" hidden><span id="hotLabel"></span></div>
+        </div>
+      </div>
+      <p class="canvas-hint" id="canvasHint"></p>
+      <aside class="sheet" id="sheet" hidden aria-label="Modifica del post">
+        <div class="sheet-top">
+          <span class="grip" aria-hidden="true"></span>
+          <button class="icon-btn" id="sheetClose" title="Chiudi" aria-label="Chiudi"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+        </div>
       <div class="panel-scroll">
         <!-- 1. SQUADRA VBSM -->
         <section class="step current" id="stepTeam">
@@ -185,33 +206,11 @@ export const MARKUP = `
           </div>
         </section>
       </div>
-      <footer class="week-foot" id="weekFoot" hidden>
-        <button class="btn primary" id="weekExport"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span id="weekExportLabel">Scarica tutte</span></button>
-      </footer>
-      <footer class="step-nav">
-        <button class="btn" id="stepBack"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>Indietro</button>
-        <button class="btn primary" id="stepNext">Avanti<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
-      </footer>
-    </aside>
-    <main class="stage">
-      <div class="m-header">
-        <img src="/api/post/assets/loghi/vbsm.png" alt="" />
-        <b>Matchday</b>
-        <button class="icon-btn" id="storicoBtnM" title="Post fatti"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2"/></svg></button>
-        <button class="icon-btn" id="pushBtnM" title="Avvisi vittorie sul telefono"><svg viewBox="0 0 24 24"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10.3 20a2 2 0 0 0 3.4 0"/></svg></button>
-        <a class="back-link" href="/admin"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>Admin</a>
-      </div>
-      <div class="canvas-wrap">
-        <canvas id="canvas" width="1080" height="1350"></canvas>
-      </div>
-      <p class="canvas-hint">Trascina la foto con un dito per inquadrarla · due dita per lo zoom</p>
-      <div class="toolbar">
-        <span class="file-hint" id="fileHint"></span>
-        <button class="btn desktop-only" id="copy"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V4H4v12h4"/></svg>Copia</button>
-        <button class="btn mobile-only" id="share" hidden><svg viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5M5 13v7h14v-7"/></svg>Condividi</button>
-        <button class="btn ig-btn" id="igOpen"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r=".6" fill="currentColor"/></svg>Instagram</button>
-        <button class="btn primary" id="save"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Scarica</button>
-      </div>
+        <footer class="step-nav">
+          <button class="btn" id="stepBack"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>Indietro</button>
+          <button class="btn primary" id="stepNext">Avanti<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
+        </footer>
+      </aside>
     </main>
   </div>
   <!-- Storico dei post fatti -->
