@@ -10,7 +10,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from 
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Calendar, Clock, MapPin, Trophy, Info, Home, Plane, MapPinHouse, Share2 } from "lucide-react"
-import type { CalendarMatch, CalendarResponse } from "@/lib/matches-data"
+import type { CalendarMatch, CalendarResponse, LiveMatch, LiveResponse } from "@/lib/matches-data"
 import { motion } from "framer-motion"
 import { Skeleton } from "@/components/ui/skeleton"
 
@@ -28,6 +28,65 @@ function matchTimestamp(match: APIMatch) {
   return parseMatchDate(match.date, match.time).getTime()
 }
 
+/** Partita del calendario con il suo campionato e, se in corso, il punteggio in diretta */
+type ViewMatch = APIMatch & { campionato: string; live?: LiveMatch; provisional?: boolean }
+
+/** Aggiornamento dei dati in diretta mentre la pagina è aperta */
+const LIVE_REFRESH_MS = 30_000
+
+/** Data di oggi nel formato del calendario ("2026-12-06") */
+function todayKey() {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
+}
+
+/**
+ * Unisce alla gara il punteggio in diretta. Una gara terminata ma non ancora registrata dalla
+ * federazione passa tra i risultati con il punteggio della diretta, segnato come provvisorio.
+ */
+function withLive(match: APIMatch & { campionato: string }, live?: LiveMatch): ViewMatch {
+  if (!live || match.played) return match
+  if (live.status === "terminata") {
+    return {
+      ...match,
+      played: true,
+      provisional: true,
+      home_setwin: live.home_setwin,
+      away_setwin: live.away_setwin,
+      result: `${live.home_setwin}-${live.away_setwin}`,
+      sets: live.sets.filter(s => s.finished).map(s => `${s.home} - ${s.away}`),
+    }
+  }
+  return { ...match, live }
+}
+
+function LiveDot({ className = "h-2 w-2" }: { className?: string }) {
+  return (
+    <span className={`relative flex ${className}`} aria-hidden="true">
+      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-red-400 opacity-75" />
+      <span className="relative inline-flex h-full w-full rounded-full bg-red-500" />
+    </span>
+  )
+}
+
+/** Set vinti e punteggio del set in corso */
+function LiveScore({ live }: { live: LiveMatch }) {
+  const current = live.sets.find(s => !s.finished)
+  return (
+    <div className="flex flex-col items-center mx-2 min-w-20" aria-live="polite">
+      <span className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-red-500">
+        <LiveDot /> Live
+      </span>
+      <span className="font-bold text-lg tabular-nums">{live.home_setwin} - {live.away_setwin}</span>
+      {current && (
+        <span className="text-xs text-muted-foreground tabular-nums">
+          Set {live.current_set ?? live.sets.length}: {current.home}-{current.away}
+        </span>
+      )}
+    </div>
+  )
+}
+
 /** Vittoria della squadra VBSM (solo per partite giocate) */
 function isVbsmWin(match: APIMatch) {
   if (!match.played || match.home_setwin === null || match.away_setwin === null) return false
@@ -40,6 +99,7 @@ export default function CalendarioPage() {
   const [settimanaFiltro, setSettimanaFiltro] = useState("Tutte le Settimane")
   const [isLoading, setIsLoading] = useState(true)
   const [apiError, setApiError] = useState<string | null>(null)
+  const [live, setLive] = useState<Record<string, LiveMatch>>({})
 
   useEffect(() => {
     setIsLoading(true)
@@ -63,6 +123,35 @@ export default function CalendarioPage() {
       .finally(() => setIsLoading(false))
   }, [])
 
+  // Dati in diretta: solo nei giorni con una partita VBSM ancora da giocare, e solo con la pagina visibile
+  const hasMatchToday = Object.values(data).some(list => list.some(m => !m.played && m.date === todayKey()))
+
+  useEffect(() => {
+    if (!hasMatchToday) return
+    let stopped = false
+    const load = () => {
+      if (document.hidden) return
+      fetch("/api/fipav/live", { cache: "no-store" })
+        .then(res => (res.ok ? (res.json() as Promise<LiveResponse>) : null))
+        .then(payload => {
+          if (stopped || !payload || !Array.isArray(payload.matches)) return
+          setLive(Object.fromEntries(payload.matches.map(m => [m.id, m])))
+        })
+        .catch(() => {})
+    }
+    load()
+    const timer = setInterval(load, LIVE_REFRESH_MS)
+    const onVisible = () => {
+      if (!document.hidden) load()
+    }
+    document.addEventListener("visibilitychange", onVisible)
+    return () => {
+      stopped = true
+      clearInterval(timer)
+      document.removeEventListener("visibilitychange", onVisible)
+    }
+  }, [hasMatchToday])
+
   const getWeekRange = (dateStr: string) => {
     const date = parseMatchDate(dateStr)
     if (isNaN(date.getTime())) return dateStr
@@ -80,9 +169,10 @@ export default function CalendarioPage() {
     return `${fmt(monday)} - ${fmt(sunday)}`
   }
 
-  const allMatches = Object.entries(data).flatMap(([campionato, matches]) =>
-    matches.map(match => ({ ...match, campionato }))
+  const allMatches: ViewMatch[] = Object.entries(data).flatMap(([campionato, matches]) =>
+    matches.map(match => withLive({ ...match, campionato }, live[match.id]))
   )
+  const liveNow = allMatches.filter(m => m.live)
 
 
   const filteredMatchesByCampionato =
@@ -107,14 +197,14 @@ export default function CalendarioPage() {
     if (!acc[week]) acc[week] = []
     acc[week].push(match)
     return acc
-  }, {} as Record<string, (APIMatch & { campionato: string })[]>)
+  }, {} as Record<string, ViewMatch[]>)
 
   const giocateGroupedByWeek = giocate.reduce((acc, match) => {
     const week = getWeekRange(match.date)
     if (!acc[week]) acc[week] = []
     acc[week].push(match)
     return acc
-  }, {} as Record<string, (APIMatch & { campionato: string })[]>)
+  }, {} as Record<string, ViewMatch[]>)
 
   // "dd/mm/yyyy - dd/mm/yyyy" → timestamp del lunedì, per ordinare le settimane
   const weekStart = (week: string) => {
@@ -141,11 +231,15 @@ export default function CalendarioPage() {
     return label.charAt(0).toUpperCase() + label.slice(1)
   }
 
-  const MatchCard = ({ match }: { match: APIMatch & { campionato: string } }) => {
+  const MatchCard = ({ match }: { match: ViewMatch }) => {
     const isHome = match.is_home
     const isWin = isVbsmWin(match)
+    const live = match.live?.status === "in_corso" ? match.live : null
+    const finishedSets = live ? live.sets.filter(s => s.finished) : []
 
-    const colorClasses = match.played
+    const colorClasses = live
+      ? "from-red-500/10 to-background/60 border-red-500"
+      : match.played
       ? isWin
         ? "from-green-300/10 to-green-300/10 border-green-500"
         : "from-red-300/10 to-red-300/10 border-red-500"
@@ -204,15 +298,25 @@ export default function CalendarioPage() {
             </Badge>
             <div className="text-lg font-semibold leading-tight flex items-center justify-center w-full gap-0 md:gap-10 px-1">
               <span className="flex-1 inline-block max-w-40 overflow-hidden text-ellipsis wrap-break-word [word-break:break-word] whitespace-normal text-right md:text-center"><span className={match.home_team.is_vbsm ? "text-primary" : undefined}>{match.home_team.title.toUpperCase()}</span></span>
-              {match.result ? (
+              {live ? (
+                <LiveScore live={live} />
+              ) : match.result ? (
                 <div className="text-sm">
                   <span className={`font-bold text-lg`}><span className={`${(match.home_setwin ?? 0) > (match.away_setwin ?? 0) ? "text-green-600" : "text-red-600"} mx-2 md:ml-0`}>{match.home_setwin}</span> - <span className={`${(match.away_setwin ?? 0) > (match.home_setwin ?? 0) ? "text-green-600" : "text-red-600"} mx-2 md:mr-0`}>{match.away_setwin}</span></span>
                 </div>
               ) : <span className="mx-2 text-muted-foreground w-4">vs</span>}
               <span className="flex-1 inline-block max-w-40 overflow-hidden text-ellipsis wrap-break-word [word-break:break-word] whitespace-normal text-left md:text-center"><span className={match.away_team.is_vbsm ? "text-primary" : undefined}>{match.away_team.title.toUpperCase()}</span></span>
             </div>
-            {!match.played && matchTimestamp(match) < Date.now() && (
+            {live && finishedSets.length > 0 && (
+              <p className="pt-1 text-xs text-muted-foreground tabular-nums">
+                {finishedSets.map(s => `${s.home}-${s.away}`).join(" · ")}
+              </p>
+            )}
+            {!live && !match.played && matchTimestamp(match) < Date.now() && (
               <p className="pt-1 text-xs text-muted-foreground">Risultato non ancora disponibile</p>
+            )}
+            {match.provisional && (
+              <p className="pt-1 text-xs text-muted-foreground">Risultato provvisorio, in attesa di conferma FIPAV</p>
             )}
           </div>
 
@@ -557,6 +661,16 @@ export default function CalendarioPage() {
                   <p className="mt-1 text-sm text-muted-foreground">Riprova più tardi per visualizzare le partite.</p>
                 </CardContent>
               </Card>
+            )}
+            {liveNow.length > 0 && (
+              <div className="mb-10 space-y-4">
+                <h3 className="text-lg font-semibold flex items-center justify-center gap-2">
+                  <LiveDot className="h-2.5 w-2.5" /> In diretta ora
+                </h3>
+                {liveNow.map(match => (
+                  <MatchCard key={`live-${match.id}`} match={match} />
+                ))}
+              </div>
             )}
             <Tabs defaultValue="prossime" className="w-full">
               <TabsList className="grid grid-cols-2 mb-6">

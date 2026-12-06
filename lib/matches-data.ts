@@ -56,6 +56,42 @@ export interface RawFipavMatch {
   logo2: string | null;
 }
 
+// ---------------------------------------------------------------------------
+// Formato di Risultati Volley Live (https://risultativolleylive-62af0.web.app/api)
+// ---------------------------------------------------------------------------
+
+/** Girone restituito da /gironi_comitato/{idComitato} */
+export interface RvlGirone {
+  id: string;
+  title: string; // "U19 FEMMINILE - Girone B", "CM - Girone A"
+  parent?: string | null; // "CAMPIONATO UNDER 19 FEMMINILE", "Serie C Maschile"
+  "sub-title"?: string | null; // "Girone B"
+  "commettee-id"?: string;
+}
+
+export interface RvlTeam {
+  id?: string;
+  title?: string | null;
+  logo?: string | null;
+  cod_aff_societa?: string | null; // "080410047" per VBSM
+  nome_societa?: string | null;
+}
+
+/** Gara restituita da /calendario_girone/{idGirone} */
+export interface RvlMatch {
+  id: string | number;
+  date?: string | null; // "27/11/2026"
+  time?: string | null; // "20.45"
+  stadium?: string | null; // "Impianto - Indirizzo - CITTÀ (RE)"
+  played?: boolean | number | string | null;
+  "team1-setwin"?: number | string | null;
+  "team2-setwin"?: number | string | null;
+  pt_a?: Array<number | string> | number | string | null;
+  pt_b?: Array<number | string> | number | string | null;
+  team1?: RvlTeam | null;
+  team2?: RvlTeam | null;
+}
+
 export interface CalendarTeam {
   title: string;
   logo: string | null;
@@ -80,6 +116,34 @@ export interface CalendarMatch {
   is_home: boolean;
   home_team: CalendarTeam;
   away_team: CalendarTeam;
+  /** Girone di provenienza, stabile anche se cambia il nome ("fipav:93664", "csi:CSI_284033_79") */
+  championship_id?: string;
+  /** Nome breve del campionato nella fonte ("CM - Girone A"), se diverso dalla chiave della risposta */
+  championship_alias?: string;
+}
+
+/** Set di una partita in diretta */
+export interface LiveSet {
+  home: number;
+  away: number;
+  /** false per il set in corso */
+  finished: boolean;
+}
+
+/** Partita in corso o appena terminata, restituita da /api/fipav/live (stesso id delle gare del calendario) */
+export interface LiveMatch {
+  id: string;
+  status: "in_corso" | "terminata";
+  home_setwin: number;
+  away_setwin: number;
+  current_set: number | null;
+  sets: LiveSet[];
+  updated_at: string | null;
+}
+
+export interface LiveResponse {
+  updated: string;
+  matches: LiveMatch[];
 }
 
 /** Risposta di /api/fipav: partite raggruppate per nome del campionato */

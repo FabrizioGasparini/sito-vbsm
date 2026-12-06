@@ -1,10 +1,19 @@
 import { NextResponse } from "next/server";
-import { isVbsmTeam, type CalendarMatch, type CalendarResponse, type RawFipavMatch } from "@/lib/matches-data";
+import { CSI_BASE_URL, CSI_COMMITTEE_IDS, FIPAV_COMMITTEE_IDS, RVL_BASE_URL } from "@/lib/fipav-source";
+import {
+  isVbsmTeam,
+  SOCIETY_ID,
+  type CalendarMatch,
+  type CalendarResponse,
+  type RawFipavMatch,
+  type RvlGirone,
+  type RvlMatch,
+  type RvlTeam,
+} from "@/lib/matches-data";
 
-const BASE_URL = "https://www.tuttoincodice.com/livescore/read";
-const COMMITTEE_IDS = ["99934", "99908", "1000007"];
+// Fonti: campionati FIPAV da Risultati Volley Live, campionati CSI da tuttoincodice.com (vedi lib/fipav-source.ts)
+
 const REQUEST_TIMEOUT_MS = 20_000;
-// Più parallelismo non accelera (il servizio esterno risponde in sequenza) e oltre ~100 richieste va in timeout
 const MAX_PARALLEL_REQUESTS = 6;
 
 /** Esegue `worker` su tutti gli elementi con al massimo `limit` operazioni in parallelo */
@@ -30,33 +39,43 @@ function currentSeasonYear() {
   return now.getMonth() >= 7 ? now.getFullYear() : now.getFullYear() - 1;
 }
 
-// Cache in memoria: evita decine di richieste al servizio esterno per ogni visita al calendario
+// Cache in memoria: evita decine di richieste ai servizi esterni per ogni visita al calendario
 const CACHE_TTL_MS = 5 * 60 * 1000;
 let cache: { data: CalendarResponse; expires: number } | null = null;
 
-type RawChampionship = { id: string; title: string; eliminato?: string };
+/** Un campionato (girone) da scaricare, indipendentemente dalla fonte */
+type Championship = {
+  /** Chiave univoca tra le fonti ("fipav:93664", "csi:CSI_284033_79") */
+  key: string;
+  /** Nome mostrato e usato per raggruppare */
+  name: string;
+  /** Nome breve della fonte, se diverso ("CM - Girone A"): serve a riconoscere abbinamenti fatti in passato */
+  alias: string | null;
+  /** Partite VBSM del campionato; `null` se la richiesta è fallita (diverso da "nessuna partita") */
+  load: () => Promise<CalendarMatch[] | null>;
+};
 
 // ---------------------------------------------------------------------------
-// Pulizia dei dati del servizio esterno
+// Pulizia del testo
 // ---------------------------------------------------------------------------
 
-/**
- * Corregge i difetti di codifica del servizio esterno:
- * - testo codificato due volte in UTF-8 ("1Â°" → "1°")
- * - entità HTML ridotte al solo codice numerico ("NELL39EMILIA" → "NELL'EMILIA", "Libert224" → "Libertà")
- */
-function cleanText(value: string | null | undefined) {
+/** Spazi doppi e testo codificato due volte in UTF-8 ("1Â°" → "1°") */
+function tidy(value: string | null | undefined) {
   let text = (value || "").trim();
-
   if (/[ÂÃ]/.test(text)) {
     const decoded = Buffer.from(text, "latin1").toString("utf8");
     if (!decoded.includes("�")) text = decoded;
   }
+  return text.replace(/\s+/g, " ");
+}
 
-  const seasonYear = currentSeasonYear();
-  const nextYear = seasonYear + 1;
-
-  return text
+/**
+ * Corregge i difetti di codifica di tuttoincodice.com:
+ * - testo codificato due volte in UTF-8 ("1Â°" → "1°")
+ * - entità HTML ridotte al solo codice numerico ("NELL39EMILIA" → "NELL'EMILIA", "Libert224" → "Libertà")
+ */
+function cleanText(value: string | null | undefined) {
+  return tidy(value)
     .replace(/([A-Za-z])39/g, "$1'")
     .replace(
       /([A-Za-z])(19[2-9]|2[0-4]\d|25[0-5])(?![0-9])/g,
@@ -66,9 +85,154 @@ function cleanText(value: string | null | undefined) {
     .replace(
       /^Pallavolo\s+\d{4}\/\d{4}\s+(.+?)\s+-\s+\1\s+/i,
       "CSI $1 "
-    )
-    .replace(/\s+/g, " ");
+    );
 }
+
+function cleanLogo(url: string | null | undefined) {
+  if (!url || /no-image/i.test(decodeURIComponent(url))) return null;
+  return url.startsWith("https://") ? url : null;
+}
+
+function sortByDate(matches: CalendarMatch[]) {
+  return matches.sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`));
+}
+
+// ---------------------------------------------------------------------------
+// Fonte FIPAV: Risultati Volley Live
+// ---------------------------------------------------------------------------
+
+const pad = (n: string) => n.padStart(2, "0");
+
+/** "27/11/2026" + "20.45" → { date: "2026-11-27", time: "20:45" } */
+function parseItalianDateTime(date: string | null | undefined, time: string | null | undefined) {
+  const d = (date || "").trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (!d) return null;
+  const t = (time || "").trim().match(/^(\d{1,2})[.:](\d{2})/);
+  return { date: `${d[3]}-${pad(d[2])}-${pad(d[1])}`, time: t ? `${pad(t[1])}:${t[2]}` : "" };
+}
+
+/**
+ * "Pal. Sc. Medie Arceto - Via Spallanzani, 1 - Arceto - SCANDIANO (RE)":
+ * impianto, indirizzo (eventualmente con la frazione), città con la sigla della provincia
+ */
+function parseStadium(raw: string | null | undefined) {
+  const parts = tidy(raw).split(/\s+-\s+/).map((p) => p.trim()).filter(Boolean);
+  if (parts.length < 2) return { venue: parts[0] ?? "", city: "", address: "" };
+  const last = parts[parts.length - 1];
+  const hasCity = /\([A-Z]{2}\)$/.test(last);
+  return {
+    venue: parts[0],
+    city: hasCity ? last : "",
+    address: (hasCity ? parts.slice(1, -1) : parts.slice(1)).join(", "),
+  };
+}
+
+const toNumber = (v: unknown) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+const toList = (v: unknown): unknown[] => (Array.isArray(v) ? v : v === null || v === undefined || v === "" ? [] : [v]);
+
+function isVbsmRvlTeam(team: RvlTeam | null | undefined) {
+  return team?.cod_aff_societa === SOCIETY_ID || isVbsmTeam(team?.title);
+}
+
+function normalizeRvlMatch(raw: RvlMatch): CalendarMatch | null {
+  const when = parseItalianDateTime(raw.date, raw.time);
+  if (!when) return null;
+
+  const homeSets = toNumber(raw["team1-setwin"]);
+  const awaySets = toNumber(raw["team2-setwin"]);
+  const totalSets = homeSets + awaySets;
+  const playedFlag = raw.played === true || raw.played === 1 || raw.played === "1" || raw.played === "true";
+  const played = playedFlag && totalSets > 0;
+
+  const pointsHome = toList(raw.pt_a);
+  const pointsAway = toList(raw.pt_b);
+  const sets = played
+    ? pointsHome.slice(0, totalSets).map((points, i) => `${points} - ${pointsAway[i] ?? ""}`)
+    : [];
+
+  const { venue, city, address } = parseStadium(raw.stadium);
+  const homeIsVbsm = isVbsmRvlTeam(raw.team1);
+  const awayIsVbsm = isVbsmRvlTeam(raw.team2);
+
+  return {
+    id: String(raw.id),
+    date: when.date,
+    time: when.time,
+    location: [venue, city, address].filter(Boolean).join(" - "),
+    maps_query: [venue, address, city].filter(Boolean).join(", "),
+    played,
+    result: played ? `${homeSets}-${awaySets}` : null,
+    home_setwin: played ? homeSets : null,
+    away_setwin: played ? awaySets : null,
+    sets,
+    is_home: homeIsVbsm,
+    home_team: { title: tidy(raw.team1?.title), logo: cleanLogo(raw.team1?.logo), is_vbsm: homeIsVbsm },
+    away_team: { title: tidy(raw.team2?.title), logo: cleanLogo(raw.team2?.logo), is_vbsm: awayIsVbsm },
+  };
+}
+
+/**
+ * Nome del girone: i titoli abbreviati del regionale diventano estesi
+ * ("CM - Girone A" → "Serie C Maschile - Girone A", "15FA" → "Under 15F ER - 15FA")
+ */
+function gironeName(girone: RvlGirone) {
+  const title = tidy(girone.title);
+  const parent = tidy(girone.parent);
+  const sub = tidy(girone["sub-title"]);
+  if (parent && /^[A-Z0-9]{1,4}\s+-\s+/.test(title)) return sub ? `${parent} - ${sub}` : parent;
+  if (parent && /^[A-Z0-9]{2,6}$/.test(title) && !parent.toUpperCase().includes(title)) return `${parent} - ${title}`;
+  return title || parent || String(girone.id);
+}
+
+/** Gironi FIPAV di un comitato; `null` se la richiesta è fallita */
+async function fetchFipavChampionships(committeeId: string): Promise<Championship[] | null> {
+  try {
+    const json = (await fetchJson(`${RVL_BASE_URL}/gironi_comitato/${encodeURIComponent(committeeId)}`)) as { data?: unknown };
+    const list = Array.isArray(json) ? json : Array.isArray(json?.data) ? json.data : null;
+    if (!list) throw new Error("risposta senza elenco dei gironi");
+    return (list as RvlGirone[])
+      .filter((g) => g?.id)
+      .map((g) => {
+        const name = gironeName(g);
+        const short = tidy(g.title);
+        return {
+          key: `fipav:${g.id}`,
+          name,
+          alias: short && short !== name ? short : null,
+          load: () => fetchFipavMatches(String(g.id)),
+        };
+      });
+  } catch (error) {
+    console.error(`FIPAV: gironi del comitato ${committeeId} non disponibili`, error);
+    return null;
+  }
+}
+
+async function fetchFipavMatches(gironeId: string): Promise<CalendarMatch[] | null> {
+  try {
+    const json = (await fetchJson(`${RVL_BASE_URL}/calendario_girone/${encodeURIComponent(gironeId)}`)) as {
+      data?: { matches?: unknown };
+    };
+    const raw = Array.isArray(json?.data?.matches) ? (json.data.matches as RvlMatch[]) : [];
+    return raw
+      // Solo le gare delle squadre della società (codice di affiliazione, oppure "VBSM" nel nome)
+      .filter((match) => isVbsmRvlTeam(match.team1) || isVbsmRvlTeam(match.team2))
+      .map(normalizeRvlMatch)
+      .filter((match): match is CalendarMatch => match !== null);
+  } catch (error) {
+    console.error(`FIPAV: partite del girone ${gironeId} non disponibili`, error);
+    return null;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Fonte CSI: tuttoincodice.com
+// ---------------------------------------------------------------------------
+
+type RawCsiChampionship = { id: string; title: string; eliminato?: string };
 
 const STREET_WORDS = "VIA|VIALE|PIAZZA|PIAZZALE|STRADA|CORSO|LARGO|VICOLO|LOCALITA|LOC|FRAZIONE|STR"
 
@@ -76,7 +240,7 @@ const STREET_WORDS = "VIA|VIALE|PIAZZA|PIAZZALE|STRADA|CORSO|LARGO|VICOLO|LOCALI
  * Il campo "palestra" arriva come "Pal Einaudi CORREGGIO REPiazzale 2 Agosto":
  * nome impianto, città in maiuscolo, sigla della provincia attaccata all'indirizzo.
  */
-function parseVenue(raw: string | null) {
+function parseCsiVenue(raw: string | null) {
   const text = cleanText(raw);
 
   // Caso tipico: nome impianto in minuscolo, città in maiuscolo, "RE" + indirizzo con iniziale maiuscola
@@ -118,12 +282,7 @@ function parseSets(raw: string | null) {
     .map((set) => `${set[1]} - ${set[2]}`);
 }
 
-function cleanLogo(url: string | null) {
-  if (!url || /no-image/i.test(decodeURIComponent(url))) return null;
-  return url.startsWith("https://") ? url : null;
-}
-
-function normalizeMatch(raw: RawFipavMatch): CalendarMatch | null {
+function normalizeCsiMatch(raw: RawFipavMatch): CalendarMatch | null {
   const when = parseDateTime(raw.data);
   if (!when) return null;
 
@@ -132,7 +291,7 @@ function normalizeMatch(raw: RawFipavMatch): CalendarMatch | null {
   const score = parseScore(raw.risultato);
   // "0-0" indica una gara non ancora disputata
   const played = Boolean(score && score.home + score.away > 0);
-  const { venue, city, address } = parseVenue(raw.palestra);
+  const { venue, city, address } = parseCsiVenue(raw.palestra);
 
   return {
     id: raw.id_real || raw.gara,
@@ -151,40 +310,51 @@ function normalizeMatch(raw: RawFipavMatch): CalendarMatch | null {
   };
 }
 
-// ---------------------------------------------------------------------------
-// Chiamate al servizio esterno
-// ---------------------------------------------------------------------------
-
-async function fetchJson(url: string, init?: RequestInit): Promise<unknown> {
-  const res = await fetch(url, { ...init, cache: "no-store", signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
-  if (!res.ok) throw new Error(`${url} ha risposto ${res.status}`);
-  return res.json();
-}
-
-async function fetchChampionships(committeeId: string, seasonYear: number): Promise<RawChampionship[]> {
+/** Campionati CSI di un comitato; `null` se la richiesta è fallita */
+async function fetchCsiChampionships(committeeId: string, seasonYear: number): Promise<Championship[] | null> {
   try {
-    const json = await fetchJson(`${BASE_URL}/campionati.php?anno=${seasonYear}&comitato=${committeeId}`);
-    if (!Array.isArray(json)) return [];
-    return json.filter((c): c is RawChampionship => Boolean(c?.id) && c.eliminato !== "1");
+    const json = await fetchJson(`${CSI_BASE_URL}/campionati.php?anno=${seasonYear}&comitato=${encodeURIComponent(committeeId)}`);
+    if (!Array.isArray(json)) throw new Error("risposta senza elenco dei campionati");
+    return (json as RawCsiChampionship[])
+      .filter((c) => Boolean(c?.id) && c.eliminato !== "1")
+      .map((c) => ({ key: `csi:${c.id}`, name: cleanText(c.title), alias: null, load: () => fetchCsiMatches(c.id) }));
   } catch (error) {
-    console.error(`FIPAV: campionati del comitato ${committeeId} non disponibili`, error);
-    return [];
+    console.error(`CSI: campionati del comitato ${committeeId} non disponibili`, error);
+    return null;
   }
 }
 
-/** Partite di un campionato; `null` se la richiesta è fallita (diverso da "nessuna partita") */
-async function fetchMatches(championshipId: string): Promise<RawFipavMatch[] | null> {
+async function fetchCsiMatches(championshipId: string): Promise<CalendarMatch[] | null> {
   try {
-    const json = await fetchJson(`${BASE_URL}/giornate.php`, {
+    const json = await fetchJson(`${CSI_BASE_URL}/giornate.php`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ campionato: championshipId }),
     });
-    return Array.isArray(json) ? json : [];
+    const raw = Array.isArray(json) ? (json as RawFipavMatch[]) : [];
+    return raw
+      .filter((match) => isVbsmTeam(match.sqcasa) || isVbsmTeam(match.sqtras))
+      .map(normalizeCsiMatch)
+      .filter((match): match is CalendarMatch => match !== null);
   } catch (error) {
-    console.error(`FIPAV: partite del campionato ${championshipId} non disponibili`, error);
+    console.error(`CSI: partite del campionato ${championshipId} non disponibili`, error);
     return null;
   }
+}
+
+// ---------------------------------------------------------------------------
+// Chiamate ai servizi esterni
+// ---------------------------------------------------------------------------
+
+async function fetchJson(url: string, init?: RequestInit): Promise<unknown> {
+  const res = await fetch(url, {
+    ...init,
+    headers: { Accept: "application/json", ...(init?.headers || {}) },
+    cache: "no-store",
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
+  if (!res.ok) throw new Error(`${url} ha risposto ${res.status}`);
+  return res.json();
 }
 
 // Un solo aggiornamento alla volta, condiviso tra le richieste che arrivano nel frattempo
@@ -215,59 +385,73 @@ export async function GET() {
   }
 }
 
-// Il servizio esterno elabora le richieste in sequenza (~0,2 s ciascuna): scaricare tutti i ~75 campionati
-// richiede ~15 s indipendentemente dal parallelismo. Per questo, negli aggiornamenti ordinari si scaricano
-// solo i campionati in cui gioca una squadra VBSM (più quelli nuovi), e periodicamente si ripete la scansione completa.
+// Negli aggiornamenti ordinari si scaricano solo i campionati in cui gioca una squadra VBSM (più quelli nuovi);
+// periodicamente si ripete la scansione completa per accorgersi di squadre iscritte a nuovi gironi.
 const FULL_SCAN_INTERVAL_MS = 6 * 60 * 60 * 1000;
 let lastFullScan = 0;
 /** Campionati già controllati almeno una volta */
 const scannedChampionships = new Set<string>();
 /** Ultime partite VBSM trovate per campionato (solo quelli che ne contengono) */
 const vbsmMatchesByChampionship = new Map<string, CalendarMatch[]>();
+/** Ultimo elenco dei campionati per comitato: se un comitato non risponde si riusa questo */
+const championshipsByCommittee = new Map<string, Championship[]>();
+
+async function listChampionships(): Promise<Championship[]> {
+  const seasonYear = currentSeasonYear();
+  const sources = [
+    ...FIPAV_COMMITTEE_IDS.map((id) => ({ key: `fipav:${id}`, fetch: () => fetchFipavChampionships(id) })),
+    ...CSI_COMMITTEE_IDS.map((id) => ({ key: `csi:${id}`, fetch: () => fetchCsiChampionships(id, seasonYear) })),
+  ];
+  const lists = await Promise.all(
+    sources.map(async (source) => {
+      const list = await source.fetch();
+      if (list) championshipsByCommittee.set(source.key, list);
+      return list ?? championshipsByCommittee.get(source.key) ?? [];
+    })
+  );
+  return lists.flat();
+}
 
 async function buildCalendar(): Promise<CalendarResponse> {
-    const seasonYear = currentSeasonYear();
-    const championships = (await Promise.all(COMMITTEE_IDS.map((id) => fetchChampionships(id, seasonYear)))).flat();
+    const championships = await listChampionships();
 
-    // Se il servizio non ha risposto affatto non sovrascriviamo la cache con una risposta vuota
+    // Se nessun servizio ha risposto non sovrascriviamo la cache con una risposta vuota
     if (championships.length === 0) {
       if (cache) return cache.data;
-      throw new Error("Nessun campionato ricevuto dal servizio esterno");
+      throw new Error("Nessun campionato ricevuto dai servizi esterni");
     }
 
     const fullScan = Date.now() - lastFullScan > FULL_SCAN_INTERVAL_MS;
     const toFetch = championships.filter(
-      (c) => fullScan || vbsmMatchesByChampionship.has(c.id) || !scannedChampionships.has(c.id)
+      (c) => fullScan || vbsmMatchesByChampionship.has(c.key) || !scannedChampionships.has(c.key)
     );
 
     let failures = 0;
     await mapWithConcurrency(toFetch, MAX_PARALLEL_REQUESTS, async (championship) => {
-        const raw = await fetchMatches(championship.id);
+        const matches = await championship.load();
         // Errore di rete: si mantengono i dati precedenti di questo campionato
-        if (raw === null) {
+        if (matches === null) {
           failures++;
           return;
         }
-        const matches = raw
-          // Solo le gare delle squadre della società ("VBSM" o "VOLLEY BALL SAN MARTINO" nel nome)
-          .filter((match) => isVbsmTeam(match.sqcasa) || isVbsmTeam(match.sqtras))
-          .map(normalizeMatch)
-          .filter((match): match is CalendarMatch => match !== null)
-          .sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`));
-        scannedChampionships.add(championship.id);
-        if (matches.length > 0) vbsmMatchesByChampionship.set(championship.id, matches);
-        else vbsmMatchesByChampionship.delete(championship.id);
+        scannedChampionships.add(championship.key);
+        if (matches.length > 0) vbsmMatchesByChampionship.set(championship.key, matches);
+        else vbsmMatchesByChampionship.delete(championship.key);
     });
 
     if (fullScan && failures === 0) lastFullScan = Date.now();
 
     const data: CalendarResponse = {};
     for (const championship of championships) {
-      const matches = vbsmMatchesByChampionship.get(championship.id);
+      const matches = vbsmMatchesByChampionship.get(championship.key);
       if (!matches?.length) continue;
+      const tagged = matches.map((match) => ({
+        ...match,
+        championship_id: championship.key,
+        ...(championship.alias ? { championship_alias: championship.alias } : {}),
+      }));
       // Campionati con lo stesso nome in comitati diversi vengono uniti
-      const name = cleanText(championship.title);
-      data[name] = [...(data[name] ?? []), ...matches];
+      data[championship.name] = sortByDate([...(data[championship.name] ?? []), ...tagged]);
     }
 
     cache = { data, expires: Date.now() + CACHE_TTL_MS };

@@ -2,6 +2,7 @@
 // Interfaccia in JavaScript "vanilla": viene montata dentro il contenitore della pagina React
 // e smontata quando si cambia pagina (tutti i listener globali vengono rimossi).
 import { render, clampPhoto, coverScale, fonts, LAYOUT, W } from "./render.js";
+import { OLD_CAMPIONATI } from "./campionati-vecchi.js";
 
 /**
  * @param {HTMLElement} root contenitore con il markup di ./markup.js
@@ -120,6 +121,12 @@ export function mount(root) {
     return new RegExp(`(^|[^A-Z0-9])${escapeRe(k)}([^A-Z0-9]|$)`).test(norm(text));
   }
 
+  /** Chiave per confrontare i nomi dei campionati: ignora punteggiatura e "Gir." abbreviato */
+  const campKey = (s) =>
+    norm(s).replace(/[^A-Z0-9°]+/g, " ").replace(/\bGIR\b/g, "GIRONE").replace(/\s+/g, " ").trim();
+  /** Nomi con cui è noto il campionato di una partita (nome attuale e nome breve della fonte) */
+  const campKeysOf = (m) => [campKey(m.campionato), campKey(m.alias)].filter(Boolean);
+
   const vbsmTeamOf = (m) => (m.home_team.is_vbsm ? m.home_team : m.away_team);
   const oppTeamOf = (m) => (m.home_team.is_vbsm ? m.away_team : m.home_team);
 
@@ -132,13 +139,48 @@ export function mount(root) {
   function squadraOf(m) {
     const title = norm(vbsmTeamOf(m).title);
     const camp = norm(m.campionato);
+    const camps = campKeysOf(m);
     const manual = config.squadre.findIndex((s) =>
-      (s.abbinamenti || []).some((a) => norm(a.campionato) === camp && (!a.squadra || norm(a.squadra) === title))
+      (s.abbinamenti || []).some(
+        (a) => (a.id ? a.id === m.campId : camps.includes(campKey(a.campionato))) && (!a.squadra || norm(a.squadra) === title)
+      )
     );
     if (manual >= 0) return manual;
     const byName = config.squadre.findIndex((s) => (s.cerca || []).some((kw) => hasKeyword(title, kw)));
     if (byName >= 0) return byName;
     return config.squadre.findIndex((s) => (s.cerca || []).some((kw) => hasKeyword(camp, kw)));
+  }
+
+  /**
+   * Abbinamenti salvati con la vecchia fonte dei risultati: il nome del campionato viene aggiornato a quello
+   * attuale e si aggiunge l'id del girone, così da qui in poi l'abbinamento non dipende più dal nome.
+   */
+  async function migrateAbbinamenti() {
+    if (!config?.squadre || !matches.length) return;
+    let changed = 0;
+    for (const s of config.squadre) {
+      for (const a of s.abbinamenti || []) {
+        if (a.id && matches.some((m) => m.campId === a.id)) continue;
+        const key = campKey(a.campionato);
+        const sq = norm(a.squadra);
+        const sameTeam = (m) => !a.squadra || norm(vbsmTeamOf(m).title) === sq;
+        const oldIds = (OLD_CAMPIONATI[key] || []).map((id) => `fipav:${id}`);
+        const m =
+          matches.find((x) => oldIds.includes(x.campId) && sameTeam(x)) ||
+          matches.find((x) => campKeysOf(x).includes(key) && sameTeam(x));
+        if (!m?.campId || (a.campionato === m.campionato && a.id === m.campId)) continue;
+        a.campionato = m.campionato;
+        a.id = m.campId;
+        changed++;
+      }
+    }
+    if (!changed) return;
+    try {
+      await saveConfig();
+      toast(`${changed === 1 ? "1 abbinamento aggiornato" : `${changed} abbinamenti aggiornati`} ai nuovi nomi dei campionati`);
+    } catch (err) {
+      toast(`Abbinamenti non aggiornati: ${err.message}`, true);
+    }
   }
 
   /** Squadra avversaria in archivio: prima nome identico, poi l'alias più lungo contenuto nel nome */
@@ -691,6 +733,8 @@ export function mount(root) {
           (list || []).map((m) => ({
             id: `${campionato}|${m.id}`,
             campionato,
+            alias: m.championship_alias || "",
+            campId: m.championship_id || "",
             date: m.date,
             time: m.time,
             played: Boolean(m.played),
@@ -702,6 +746,7 @@ export function mount(root) {
           }))
         )
         .sort((a, b) => `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`));
+      migrateAbbinamenti();
       const when = new Date().toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" });
       status.textContent = `${matches.length} gare · aggiornato alle ${when}`;
     } catch (err) {
@@ -807,13 +852,15 @@ export function mount(root) {
 
   async function assignChampionship(g) {
     const s = config.squadre[post.squadraIdx];
-    const camp = norm(g.campionato);
+    const camps = campKeysOf(g.m);
     const sq = norm(g.squadra);
     // lo stesso campionato non può appartenere a due squadre
     for (const other of config.squadre) {
-      other.abbinamenti = (other.abbinamenti || []).filter((a) => !(norm(a.campionato) === camp && (!a.squadra || norm(a.squadra) === sq)));
+      other.abbinamenti = (other.abbinamenti || []).filter(
+        (a) => !((a.id ? a.id === g.m.campId : camps.includes(campKey(a.campionato))) && (!a.squadra || norm(a.squadra) === sq))
+      );
     }
-    s.abbinamenti = [...(s.abbinamenti || []), { campionato: g.campionato, squadra: g.squadra }];
+    s.abbinamenti = [...(s.abbinamenti || []), { campionato: g.campionato, squadra: g.squadra, ...(g.m.campId ? { id: g.m.campId } : {}) }];
     try {
       await saveConfig();
       $("#champDlg").close();
