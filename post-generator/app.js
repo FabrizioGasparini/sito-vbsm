@@ -24,6 +24,7 @@ export function mount(root) {
 
   const VBSM_LOGO = "/api/post/assets/loghi/vbsm.png";
   const RECENT_DAYS = 21;
+  const UPCOMING_DAYS = 14;
   /** Data di oggi nel fuso locale, nel formato delle partite ("2026-12-06") */
   const localDateKey = () => {
     const d = new Date();
@@ -687,7 +688,9 @@ export function mount(root) {
       <div class="m-res">${
         m.played
           ? `<span class="m-score">${v}-${o}</span><span class="m-wl ${v > o ? "w" : "l"}">${v > o ? "V" : "P"}</span>`
-          : `<span class="m-pending" title="Risultato non pubblicato: lo inserisci tu">Senza risultato</span>`
+          : m.date > localDateKey()
+            ? `<span class="m-pending" title="Partita non ancora giocata">In programma</span>`
+            : `<span class="m-pending" title="Risultato non pubblicato: lo inserisci tu">Senza risultato</span>`
       }</div>`;
     el.onclick = () => selectMatch(m);
     return el;
@@ -704,9 +707,16 @@ export function mount(root) {
     const idx = post.squadraIdx;
     $("#champLink").hidden = idx < 0 || !matches.length;
     const limit = new Date(Date.now() - RECENT_DAYS * 864e5).toISOString().slice(0, 10);
-    // Anche le gare già giocate senza risultato pubblicato (capita spesso nel CSI): il punteggio si inserisce a mano
+    // Gare giocate (anche senza risultato pubblicato, frequente nel CSI) e gare in programma:
+    // senza squadra scelta solo le ultime RECENT_DAYS e le prossime UPCOMING_DAYS
     const today = localDateKey();
-    const list = matches.filter((m) => (m.played || m.date <= today) && (idx >= 0 ? squadraOf(m) === idx : m.date >= limit));
+    const horizon = new Date(Date.now() + UPCOMING_DAYS * 864e5).toISOString().slice(0, 10);
+    const mine = idx >= 0 ? matches.filter((m) => squadraOf(m) === idx) : matches;
+    const past = mine.filter((m) => (m.played || m.date <= today) && (idx >= 0 || m.date >= limit));
+    const upcoming = mine
+      .filter((m) => !m.played && m.date > today && (idx >= 0 || m.date <= horizon))
+      .sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`));
+    const list = [...upcoming, ...past];
 
     if (!list.length) {
       const s = config.squadre[idx];
@@ -725,7 +735,16 @@ export function mount(root) {
       box.appendChild(empty);
       return;
     }
-    list.forEach((m) => box.appendChild(matchCard(m)));
+    const group = (title, items) => {
+      if (!items.length) return;
+      const h = document.createElement("div");
+      h.className = "m-group";
+      h.textContent = title;
+      box.appendChild(h);
+      items.forEach((m) => box.appendChild(matchCard(m)));
+    };
+    group("In programma", upcoming);
+    group("Giocate", past);
   }
 
   async function loadMatches(force = false) {
@@ -793,7 +812,7 @@ export function mount(root) {
     await setOpponent(opp.title, opp.logo);
     $$(".match").forEach((el) => el.classList.toggle("active", el.dataset.id === m.id));
     if (!m.played) {
-      toast("Risultato non pubblicato: inserisci i parziali dei set");
+      toast(m.date > localDateKey() ? "Partita in programma: inserisci i parziali dei set" : "Risultato non pubblicato: inserisci i parziali dei set");
       $("#setsGrid input")?.focus();
     }
   }
