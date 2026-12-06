@@ -53,6 +53,8 @@ export function mount(root) {
     lato: "casa",
     categoria: "",
     genere: "femminile",
+    /** Colore della squadra, se ne ha uno suo (Serie C e D); vuoto = colore del genere */
+    colore: "",
     vbsmLines: ["VBSM"],
     sponsorId: "",
     sponsorScale: 1,
@@ -269,8 +271,9 @@ export function mount(root) {
     render(
       ctx,
       {
-        accent: config.colori[post.genere] || "#5E17EB",
+        accent: accentColor(),
         genere: post.genere,
+        customColor: Boolean(post.colore),
         categoria: post.categoria,
         photo: post.photo,
         home: casa ? vbsm : opp,
@@ -299,9 +302,26 @@ export function mount(root) {
     });
   }
 
+  /** Colore del post: quello della squadra se ne ha uno, altrimenti quello del genere */
+  function accentColor() {
+    return post.colore || config.colori[post.genere] || "#5E17EB";
+  }
+
+  /** Testo scuro sui colori chiari (giallo, verde acqua, arancione), bianco sugli altri */
+  function isLightColor(hex) {
+    const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex || "");
+    if (!m) return false;
+    const [r, g, b] = m.slice(1).map((x) => parseInt(x, 16) / 255);
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.55;
+  }
+
   function applyAccent() {
-    root.style.setProperty("--accent", config.colori[post.genere]);
-    root.classList.toggle("maschile", post.genere === "maschile");
+    const color = accentColor();
+    root.style.setProperty("--accent", color);
+    root.style.setProperty("--on-accent", isLightColor(color) ? "#111" : "#fff");
+    root.classList.toggle("maschile", !post.colore && post.genere === "maschile");
+    $("#coloreDot").style.background = post.colore || "conic-gradient(#C6007E, #00A9E0, #9DE7D7, #F8972E, #C6007E)";
+    $("#colore").value = post.colore || "#C6007E";
   }
 
   // ---------------------------------------------------------------------------
@@ -312,7 +332,7 @@ export function mount(root) {
     const grid = $("#teamGrid");
     grid.innerHTML = "";
     config.squadre.forEach((s, i) => {
-      const color = config.colori[s.genere] || config.colori.femminile;
+      const color = s.colore || config.colori[s.genere] || config.colori.femminile;
       const sponsor = config.sponsor.find((x) => x.id === s.sponsor);
       const short = s.nome.replace(/femminile/i, "F").replace(/maschile/i, "M");
       const tile = document.createElement("button");
@@ -357,7 +377,9 @@ export function mount(root) {
     $$("#lato button").forEach((b) => b.classList.toggle("on", b.dataset.v === post.lato));
     $("#categoria").value = post.categoria;
     $("#vbsmLines").value = post.vbsmLines.join("\n");
-    $$("#genere button").forEach((b) => b.classList.toggle("on", b.dataset.v === post.genere));
+    $$("#genere button").forEach((b) =>
+      b.classList.toggle("on", post.colore ? b.dataset.v === "custom" : b.dataset.v === post.genere)
+    );
     $("#sponsor").value = post.sponsorId;
     $("#sponsorScale").value = Math.round(post.sponsorScale * 100);
     renderTeamCard();
@@ -379,6 +401,7 @@ export function mount(root) {
     if (s) {
       post.categoria = s.categoria || s.nome.toUpperCase();
       post.genere = s.genere || "femminile";
+      post.colore = s.colore || "";
       post.vbsmLines = (s.nomeSquadra || "VBSM").split("\n");
       post.sponsorScale = s.sponsorScala || 1;
       setSponsor(s.sponsor || "");
@@ -433,11 +456,20 @@ export function mount(root) {
   };
   $$("#genere button").forEach((b) => {
     b.onclick = () => {
+      // "Personalizzato" apre il selettore di colore; femminile/maschile tornano al colore del genere
+      if (b.dataset.v === "custom") return $("#colore").click();
       post.genere = b.dataset.v;
+      post.colore = "";
       fillVbsmForm();
       draw();
     };
   });
+  $("#colore").oninput = (e) => {
+    post.colore = e.target.value.toUpperCase();
+    fillVbsmForm();
+    renderTeamCard();
+    draw();
+  };
   $("#sponsor").onchange = (e) => setSponsor(e.target.value);
   $("#sponsorScale").oninput = (e) => {
     post.sponsorScale = +e.target.value / 100;
@@ -649,6 +681,7 @@ export function mount(root) {
     Object.assign(s, {
       categoria: post.categoria,
       genere: post.genere,
+      colore: post.colore || undefined,
       nomeSquadra: post.vbsmLines.join("\n"),
       sponsor: post.sponsorId,
       sponsorScala: post.sponsorScale !== 1 ? post.sponsorScale : undefined,
@@ -814,6 +847,57 @@ export function mount(root) {
     if (!m.played) {
       toast(m.date > localDateKey() ? "Partita in programma: inserisci i parziali dei set" : "Risultato non pubblicato: inserisci i parziali dei set");
       $("#setsGrid input")?.focus();
+    }
+  }
+
+  /**
+   * Squadre di Serie C e D (ognuna con il suo colore), aggiunte una sola volta alla configurazione salvata:
+   * se poi ne viene cancellata una, non ricompare. L'abbinamento al girone evita che "AMA VOLLEY BALL SAN
+   * MARTINO RE" (stesso nome in C maschile e femminile) o "S.E.A DI LADURINI" finiscano alla squadra sbagliata.
+   */
+  async function addSquadreSerie() {
+    const KEY = "serie-c-d-2026";
+    config.aggiunte ||= [];
+    if (config.aggiunte.includes(KEY)) return;
+    const sponsorId = (id, nome, file, larghezza) => {
+      const key = (s) => norm(s).replace(/[^A-Z]/g, "");
+      const k = key(nome);
+      // stesso sponsor già caricato a mano: nome uguale (o contenuto, se abbastanza lungo da non confondersi)
+      const found =
+        config.sponsor.find((s) => s.id === id) || config.sponsor.find((s) => key(s.nome) === k || (k.length >= 6 && key(s.nome).includes(k)));
+      if (found) return found.id;
+      if (!file) return "";
+      config.sponsor.push({ id, nome, file, larghezza });
+      return id;
+    };
+    const ama = sponsorId("ama", "AMA", "/api/post/assets/sponsor/ama.png", 242);
+    const ladurini = sponsorId("sea-ladurini", "S.E.A. di Ladurini", "/api/post/assets/sponsor/sea-ladurini.png", 244);
+    const monkeydu = sponsorId("monkeydu", "MonkeyDu", "/api/post/assets/sponsor/monkeydu.png", 236);
+    const squadre = [
+      ["Serie C Femminile", "#C6007E", "femminile", "AMA\nVBSM", ama, "92489", "Serie C Femminile - Girone A", "AMA VOLLEY BALL SAN MARTINO RE"],
+      ["Serie C Maschile", "#00A9E0", "maschile", "AMA\nVBSM", ama, "92487", "Serie C Maschile - Girone A", "AMA VOLLEY BALL SAN MARTINO RE"],
+      ["Serie D Femminile", "#9DE7D7", "femminile", "S.E.A. DI LADURINI A.\nVBSM", ladurini, "92496", "Serie D Femminile - Girone B", "S.E.A DI LADURINI A. VBSM RE"],
+      ["Serie D Maschile", "#F8972E", "maschile", "MONKEYDU\nVBSM", monkeydu, "92492", "Serie D Maschile - Girone A", "MONKEYDU VBSM RE"],
+    ];
+    for (const [nome, colore, genere, nomeSquadra, sponsor, girone, campionato, squadra] of squadre) {
+      if (config.squadre.some((s) => norm(s.nome) === norm(nome))) continue;
+      config.squadre.push({
+        nome,
+        cerca: [nome.toUpperCase()],
+        categoria: nome.toUpperCase(),
+        genere,
+        colore,
+        nomeSquadra,
+        sponsor,
+        abbinamenti: [{ campionato, squadra, id: `fipav:${girone}` }],
+      });
+    }
+    config.aggiunte.push(KEY);
+    try {
+      await saveConfig();
+      toast("Aggiunte Serie C e D, ognuna con il suo colore");
+    } catch (err) {
+      toast(`Squadre di Serie C e D non salvate: ${err.message}`, true);
     }
   }
 
@@ -1553,6 +1637,7 @@ export function mount(root) {
     config.squadre ||= [];
     config.sponsor ||= [];
     config.avversari ||= [];
+    await addSquadreSerie();
     renderMatches();
     await Promise.all([
       document.fonts.load('65px "League Gothic"'),

@@ -46,7 +46,9 @@ export const MARKUP = `
               <div class="pill-toggle small" id="genere">
                 <button data-v="femminile"><i class="dot" style="background:var(--viola)"></i>Femminile</button>
                 <button data-v="maschile"><i class="dot" style="background:var(--giallo)"></i>Maschile / Misto</button>
+                <button data-v="custom" title="Colore solo per questa squadra (es. Serie C e D)"><i class="dot" id="coloreDot"></i>Personalizzato</button>
               </div>
+              <input type="color" id="colore" class="color-input" tabindex="-1" aria-label="Colore personalizzato">
             </div>
             <div class="field" data-paste="sponsor">
               <span class="lbl">Sponsor <em class="kbd-hint">Ctrl+V per incollarne uno nuovo</em></span>

@@ -114,6 +114,9 @@
 .vbsm-post.maschile .pill-toggle button.on svg { color: var(--giallo); }
 .vbsm-post .pill-toggle.small { margin-top: 0; }
 .vbsm-post .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; flex: none; }
+.vbsm-post #genere { grid-auto-columns: auto; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.vbsm-post #genere button { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-inline: 6px; }
+.vbsm-post .color-input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 
 /* squadre VBSM */
 .vbsm-post .team-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }

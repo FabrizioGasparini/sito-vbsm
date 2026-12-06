@@ -64,6 +64,78 @@
       "genere": "maschile",
       "nomeSquadra": "R.D.F RETTIFICA\nVBSM",
       "sponsor": "rdf-rettifica"
+    },
+    {
+      "nome": "Serie C Femminile",
+      "cerca": [
+        "SERIE C FEMMINILE"
+      ],
+      "categoria": "SERIE C FEMMINILE",
+      "genere": "femminile",
+      "colore": "#C6007E",
+      "nomeSquadra": "AMA\nVBSM",
+      "sponsor": "ama",
+      "abbinamenti": [
+        {
+          "campionato": "Serie C Femminile - Girone A",
+          "squadra": "AMA VOLLEY BALL SAN MARTINO RE",
+          "id": "fipav:92489"
+        }
+      ]
+    },
+    {
+      "nome": "Serie C Maschile",
+      "cerca": [
+        "SERIE C MASCHILE"
+      ],
+      "categoria": "SERIE C MASCHILE",
+      "genere": "maschile",
+      "colore": "#00A9E0",
+      "nomeSquadra": "AMA\nVBSM",
+      "sponsor": "ama",
+      "abbinamenti": [
+        {
+          "campionato": "Serie C Maschile - Girone A",
+          "squadra": "AMA VOLLEY BALL SAN MARTINO RE",
+          "id": "fipav:92487"
+        }
+      ]
+    },
+    {
+      "nome": "Serie D Femminile",
+      "cerca": [
+        "SERIE D FEMMINILE"
+      ],
+      "categoria": "SERIE D FEMMINILE",
+      "genere": "femminile",
+      "colore": "#9DE7D7",
+      "nomeSquadra": "S.E.A. DI LADURINI A.\nVBSM",
+      "sponsor": "sea-ladurini",
+      "abbinamenti": [
+        {
+          "campionato": "Serie D Femminile - Girone B",
+          "squadra": "S.E.A DI LADURINI A. VBSM RE",
+          "id": "fipav:92496"
+        }
+      ]
+    },
+    {
+      "nome": "Serie D Maschile",
+      "cerca": [
+        "SERIE D MASCHILE"
+      ],
+      "categoria": "SERIE D MASCHILE",
+      "genere": "maschile",
+      "colore": "#F8972E",
+      "nomeSquadra": "MONKEYDU\nVBSM",
+      "sponsor": "monkeydu",
+      "abbinamenti": [
+        {
+          "campionato": "Serie D Maschile - Girone A",
+          "squadra": "MONKEYDU VBSM RE",
+          "id": "fipav:92492"
+        }
+      ]
     }
   ],
   "sponsor": [
@@ -96,6 +168,18 @@
       "nome": "Rettifica RDF",
       "file": "/api/post/assets/sponsor/rdf-rettifica.png",
       "larghezza": 218
+    },
+    {
+      "id": "ama",
+      "nome": "AMA",
+      "file": "/api/post/assets/sponsor/ama.png",
+      "larghezza": 242
+    },
+    {
+      "id": "monkeydu",
+      "nome": "MonkeyDu",
+      "file": "/api/post/assets/sponsor/monkeydu.png",
+      "larghezza": 236
     }
   ],
   "avversari": [
@@ -152,5 +236,8 @@
       "logo": "/api/post/assets/loghi/osgb-volley.png",
       "scala": 1.15
     }
+  ],
+  "aggiunte": [
+    "serie-c-d-2026"
   ]
 }

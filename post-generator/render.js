@@ -185,7 +185,7 @@ export function render(ctx, state, assets) {
 
   // 2. bordo strappato + sfondo a puntini, strisce laterali nel colore della squadra
   //    (se esiste uno sfondo esportato da Canva per questo colore, si usa quello)
-  const custom = assets.sfondi?.[state.genere];
+  const custom = state.customColor ? null : assets.sfondi?.[state.genere];
   if (custom) {
     ctx.drawImage(custom, 0, 0, W, H);
   } else {
