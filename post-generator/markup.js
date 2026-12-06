@@ -8,16 +8,39 @@ export const MARKUP = `
           <h1>Matchday</h1>
           <p>Post risultati · Volleyball San Martino</p>
         </div>
-        <a class="back-link" href="/admin"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>Admin</a>
+        <div class="brand-actions">
+          <button class="icon-btn" id="storicoBtn" title="Post fatti"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2"/></svg></button>
+          <button class="icon-btn" id="pushBtn" title="Avvisi vittorie sul telefono"><svg viewBox="0 0 24 24"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10.3 20a2 2 0 0 0 3.4 0"/></svg></button>
+          <a class="back-link" href="/admin"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>Admin</a>
+        </div>
       </header>
+      <div class="mode-switch" id="modeSwitch" role="tablist">
+        <button data-mode="singolo" class="on" role="tab"><svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/></svg>Post singolo</button>
+        <button data-mode="settimana" role="tab"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Settimana<span class="m-count" id="weekCount"></span></button>
+      </div>
+      <div class="week-view" id="weekView" hidden>
+        <div class="week-nav">
+          <button class="icon-btn" id="weekPrev" title="Settimana precedente"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
+          <div class="week-label"><b id="weekLabel"></b><small id="weekSub"></small></div>
+          <button class="icon-btn" id="weekNext" title="Settimana successiva"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
+        </div>
+        <div class="week-list" id="weekList"></div>
+      </div>
+      <nav class="stepper" id="stepper" aria-label="Passaggi">
+        <button data-step="0"><span class="num">1</span><span class="st-text"><b>Squadra</b><small id="sumTeam">Da scegliere</small></span></button>
+        <button data-step="1"><span class="num">2</span><span class="st-text"><b>Partita</b><small id="sumMatch">Da scegliere</small></span></button>
+        <button data-step="2"><span class="num">3</span><span class="st-text"><b>Risultato</b><small id="sumOpp">—</small></span></button>
+        <button data-step="3"><span class="num">4</span><span class="st-text"><b>Foto</b><small id="sumPhoto">Da caricare</small></span></button>
+      </nav>
       <div class="panel-scroll">
         <!-- 1. SQUADRA VBSM -->
-        <section class="step" id="stepTeam">
+        <section class="step current" id="stepTeam">
           <div class="step-head">
             <span class="num">1</span>
             <h2>Squadra</h2>
+            <button class="head-btn" id="newTeam" title="Aggiungi una squadra VBSM"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Nuova</button>
           </div>
-          <div class="team-grid" id="teamGrid"></div>
+          <div class="team-groups" id="teamGrid"></div>
           <div class="team-card" id="teamCard">
             <div class="team-card-main">
               <div class="team-card-title" id="tcTitle">—</div>
@@ -73,6 +96,10 @@ export const MARKUP = `
               <svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>
             </button>
           </div>
+          <div class="m-tabs" id="matchTabs" role="tablist">
+            <button data-tab="giocate" role="tab">Giocate<span class="m-count" id="countGiocate"></span></button>
+            <button data-tab="programma" role="tab">In programma<span class="m-count" id="countProgramma"></span></button>
+          </div>
           <div id="matches" class="matches"></div>
           <div class="match-foot">
             <div class="status" id="matchesStatus"></div>
@@ -99,19 +126,22 @@ export const MARKUP = `
             </div>
           </div>
           <div class="opp-actions">
-            <button class="btn" id="oppLink"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>Cerca nell'archivio</button>
-            <button class="btn" id="oppCreate"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Crea nuova</button>
+            <button class="btn small" id="oppLink"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>Archivio</button>
+            <button class="btn small" id="oppCreate"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Nuova squadra</button>
           </div>
-          <div class="two-col">
-            <label class="field">
-              <span class="lbl">Nome sul post</span>
-              <textarea id="oppLines" rows="2" spellcheck="false"></textarea>
-            </label>
-            <div class="field">
-              <span class="lbl">Dimensione logo</span>
-              <input type="range" id="oppScale" min="40" max="160" value="100" />
+          <details class="more">
+            <summary><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>Nome sul post e dimensione logo</summary>
+            <div class="two-col">
+              <label class="field">
+                <span class="lbl">Nome sul post</span>
+                <textarea id="oppLines" rows="2" spellcheck="false"></textarea>
+              </label>
+              <div class="field">
+                <span class="lbl">Dimensione logo</span>
+                <input type="range" id="oppScale" min="40" max="160" value="100" />
+              </div>
             </div>
-          </div>
+          </details>
           <div class="sets-box">
             <div class="sets-top">
               <span class="lbl">Parziali</span>
@@ -148,16 +178,27 @@ export const MARKUP = `
               <span class="lbl">Zoom</span>
               <input type="range" id="zoom" min="100" max="300" value="100" />
               <button class="btn small" id="centerPhoto">Centra</button>
+              <button class="btn small" id="faceFrame" title="Inquadra la foto sui volti"><svg viewBox="0 0 24 24"><path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4"/><circle cx="12" cy="11" r="3"/><path d="M7.5 17a5 5 0 0 1 9 0"/></svg>Volti</button>
             </div>
+            <p class="hint face-status" id="faceStatus"></p>
             <p class="hint">Trascina la foto nell'anteprima per inquadrarla · rotella per lo zoom</p>
           </div>
         </section>
       </div>
+      <footer class="week-foot" id="weekFoot" hidden>
+        <button class="btn primary" id="weekExport"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span id="weekExportLabel">Scarica tutte</span></button>
+      </footer>
+      <footer class="step-nav">
+        <button class="btn" id="stepBack"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>Indietro</button>
+        <button class="btn primary" id="stepNext">Avanti<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
+      </footer>
     </aside>
     <main class="stage">
       <div class="m-header">
         <img src="/api/post/assets/loghi/vbsm.png" alt="" />
         <b>Matchday</b>
+        <button class="icon-btn" id="storicoBtnM" title="Post fatti"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2"/></svg></button>
+        <button class="icon-btn" id="pushBtnM" title="Avvisi vittorie sul telefono"><svg viewBox="0 0 24 24"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10.3 20a2 2 0 0 0 3.4 0"/></svg></button>
         <a class="back-link" href="/admin"><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>Admin</a>
       </div>
       <div class="canvas-wrap">
@@ -173,6 +214,35 @@ export const MARKUP = `
       </div>
     </main>
   </div>
+  <!-- Storico dei post fatti -->
+  <dialog id="storicoDlg">
+    <div class="dlg">
+      <header>
+        <h3>Post fatti</h3>
+        <input type="search" id="storicoSearch" placeholder="Cerca squadra o avversario…" />
+        <button class="icon-btn" id="storicoClose" title="Chiudi"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </header>
+      <div class="storico-grid" id="storicoGrid"></div>
+    </div>
+  </dialog>
+  <!-- Avvisi delle vittorie -->
+  <dialog id="pushDlg">
+    <div class="dlg">
+      <header>
+        <h3>Avvisi vittorie</h3>
+        <button class="icon-btn" id="pushClose" title="Chiudi" style="margin-left:auto"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </header>
+      <div class="dlg-body push-body">
+        <p>Quando una squadra VBSM vince (appena la partita finisce in diretta, oppure quando esce il risultato) arriva una notifica: toccandola si apre il post già compilato, manca solo la foto.</p>
+        <div class="push-state" id="pushState"></div>
+        <p class="hint" id="pushHint"></p>
+      </div>
+      <footer>
+        <button class="btn" id="pushTest" hidden>Invia una prova</button>
+        <button class="btn primary" id="pushToggle">Attiva su questo dispositivo</button>
+      </footer>
+    </div>
+  </dialog>
   <!-- Archivio squadre avversarie -->
   <dialog id="archive">
     <div class="dlg">

@@ -19,6 +19,10 @@ const MIME: Record<string, string> = {
   ".jpeg": "image/jpeg",
   ".webp": "image/webp",
   ".gif": "image/gif",
+  // riconoscimento dei volti (post-generator/assets/modelli)
+  ".js": "text/javascript; charset=utf-8",
+  ".json": "application/json",
+  ".bin": "application/octet-stream",
 }
 
 export function mimeOf(file: string) {

@@ -13,4 +13,6 @@ I loghi degli sponsor e le fotografie di persone richiedono inoltre l&apos;autor
 
 ## Librerie
 
+- **face-api** (`post-generator/assets/modelli/face-api.esm.js` e modello `ssd_mobilenetv1`): libreria `@vladmandic/face-api` 1.7, licenza MIT (© Vladimir Mandic, basata su face-api.js di Vincent Mühler, MIT). Usata dal generatore dei post per inquadrare automaticamente le foto sui volti.
+
 Le dipendenze software sono accompagnate dalle rispettive licenze nei metadati di `package-lock.json`. Prima del deploy eseguire una verifica delle licenze delle dipendenze e conservare gli avvisi richiesti dai relativi progetti.

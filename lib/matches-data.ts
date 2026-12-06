@@ -138,6 +138,9 @@ export interface LiveMatch {
   away_setwin: number;
   current_set: number | null;
   sets: LiveSet[];
+  /** Nomi delle squadre (casa / ospite) come li riporta la diretta */
+  home_team: string;
+  away_team: string;
   updated_at: string | null;
 }
 

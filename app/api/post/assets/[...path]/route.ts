@@ -7,7 +7,8 @@ import { mimeOf, POST_ASSETS_DIR, safeJoin } from "@/lib/post-generator"
 export async function GET(req: NextRequest, { params }: { params: Promise<{ path: string[] }> }) {
   if (!isAuthenticated(req)) return NextResponse.json({ error: "Non autorizzato" }, { status: 401 })
   const { path: parts } = await params
-  const valid = parts.every((p) => /^[a-z0-9-]+(\.png)?$/.test(p))
+  // immagini del template, più libreria e modello del riconoscimento dei volti in modelli/
+  const valid = parts.every((p) => /^[a-z0-9_-]+(\.(png|js|json|bin))?$/.test(p))
   const file = valid ? safeJoin(POST_ASSETS_DIR, ...parts) : null
   if (!file) return NextResponse.json({ error: "Non trovato" }, { status: 404 })
   try {

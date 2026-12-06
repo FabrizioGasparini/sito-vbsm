@@ -286,6 +286,48 @@ export function mount(root) {
     updateProgress();
   }
 
+  // ---------------------------------------------------------------------------
+  // Passaggi: si vede un passaggio alla volta, si avanza da soli scegliendo squadra e partita
+  // ---------------------------------------------------------------------------
+
+  const STEPS = ["stepTeam", "stepMatch", "stepOpp", "stepPhoto"];
+  let currentStep = 0;
+
+  function goStep(i) {
+    currentStep = Math.max(0, Math.min(STEPS.length - 1, i));
+    STEPS.forEach((id, k) => $(`#${id}`).classList.toggle("current", k === currentStep));
+    $$("#stepper button").forEach((b, k) => b.classList.toggle("on", k === currentStep));
+    $("#stepBack").disabled = currentStep === 0;
+    const last = currentStep === STEPS.length - 1;
+    $("#stepNext").innerHTML = last
+      ? `<svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Scarica`
+      : `Avanti<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>`;
+    $(".panel-scroll").scrollTop = 0;
+    // sul telefono la lista è sotto l'anteprima: si torna all'inizio dei passaggi
+    if (window.matchMedia("(max-width: 900px)").matches && $("#stepper").getBoundingClientRect().top < 0) {
+      $("#stepper").scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }
+
+  function syncStepper() {
+    const [v, o] = wins();
+    const s = config?.squadre[post.squadraIdx];
+    $("#sumTeam").textContent = s ? s.nome : post.categoria || "Da scegliere";
+    let match = "Da scegliere";
+    if (post.matchId || post.manual) {
+      const [, mo, d] = (post.date || "").split("-").map(Number);
+      match = post.manual ? "Inserita a mano" : d ? `${d} ${MONTHS[mo - 1]} · ${post.lato === "casa" ? "casa" : "trasferta"}` : "Scelta";
+    }
+    $("#sumMatch").textContent = match;
+    $("#sumOpp").textContent = post.opp.name ? `${v}-${o} · ${post.opp.name}` : "—";
+    $("#sumPhoto").textContent = post.photo ? "Caricata" : "Da caricare";
+    $$("#stepper button").forEach((b, k) => b.classList.toggle("done", $(`#${STEPS[k]}`).classList.contains("done")));
+  }
+
+  $$("#stepper button").forEach((b) => (b.onclick = () => goStep(+b.dataset.step)));
+  $("#stepBack").onclick = () => goStep(currentStep - 1);
+  $("#stepNext").onclick = () => (currentStep === STEPS.length - 1 ? $("#save").click() : goStep(currentStep + 1));
+
   function updateProgress() {
     const [v, o] = wins();
     $("#scoreLabel").innerHTML = `<span>${v}</span><em>–</em><span>${o}</span>`;
@@ -293,6 +335,7 @@ export function mount(root) {
     $("#stepMatch").classList.toggle("done", Boolean(post.matchId || post.manual));
     $("#stepOpp").classList.toggle("done", Boolean(post.opp.name) && v + o > 0);
     $("#stepPhoto").classList.toggle("done", Boolean(post.photo));
+    syncStepper();
     $("#fileHint").textContent = post.squadraIdx >= 0 || post.opp.name ? `${fileName()}.png` : "";
     $$("#setsGrid input").forEach((inp) => {
       const [a, b] = post.sets[+inp.dataset.i] || [];
@@ -328,33 +371,66 @@ export function mount(root) {
   // 1. Squadra VBSM
   // ---------------------------------------------------------------------------
 
-  function renderTeams() {
-    const grid = $("#teamGrid");
-    grid.innerHTML = "";
-    config.squadre.forEach((s, i) => {
-      const color = s.colore || config.colori[s.genere] || config.colori.femminile;
-      const sponsor = config.sponsor.find((x) => x.id === s.sponsor);
-      const short = s.nome.replace(/femminile/i, "F").replace(/maschile/i, "M");
-      const tile = document.createElement("button");
-      tile.className = `team-tile${i === post.squadraIdx ? " on" : ""}`;
-      tile.style.setProperty("--tile-color", color);
-      tile.innerHTML = `<i class="tt-bar" style="background:${color}"></i>
-        <span class="tt-name">${esc(short)}</span>
-        <span class="tt-sub">${esc(sponsor?.nome || s.nomeSquadra?.split("\n")[0] || "")}</span>`;
-      tile.title = s.nome;
-      tile.onclick = () => {
-        if (i === post.squadraIdx) return;
-        resetMatch();
-        applySquadra(i);
-      };
-      grid.appendChild(tile);
-    });
-    const add = document.createElement("button");
-    add.className = "team-tile add";
-    add.innerHTML = `${ICON.plus} Nuova`;
-    add.onclick = newSquadra;
-    grid.appendChild(add);
+  /** Gruppo della squadra nella scelta: CSI a parte, poi femminile / maschile */
+  const TEAM_GROUPS = [
+    ["femminile", "Femminile"],
+    ["maschile", "Maschile"],
+    ["csi", "CSI"],
+  ];
+  const teamGroupOf = (s) =>
+    /\bCSI\b/.test(norm(`${s.nome} ${s.categoria || ""}`)) ? "csi" : s.genere === "maschile" ? "maschile" : "femminile";
+
+  /** Ordine nel gruppo: serie C, serie D, divisioni, poi giovanili dalla più grande */
+  function teamLevel(s) {
+    const t = norm(`${s.nome} ${s.categoria || ""}`);
+    if (/SERIE C\b/.test(t)) return 0;
+    if (/SERIE D\b/.test(t)) return 1;
+    const div = t.match(/\b(PRIMA|SECONDA|TERZA|1|2|3)\S*\s*DIV/);
+    if (div) return 2 + ["PRIMA", "SECONDA", "TERZA"].indexOf(div[1].replace(/^1$/, "PRIMA").replace(/^2$/, "SECONDA").replace(/^3$/, "TERZA"));
+    const u = t.match(/(?:UNDER|\bU)\s*-?\s*(\d{1,2})/);
+    if (u) return 10 + (30 - Number(u[1]));
+    return 60;
   }
+
+  function renderTeams() {
+    const box = $("#teamGrid");
+    box.innerHTML = "";
+    const indexed = config.squadre.map((s, i) => ({ s, i }));
+    for (const [key, label] of TEAM_GROUPS) {
+      const items = indexed
+        .filter(({ s }) => teamGroupOf(s) === key)
+        .sort((a, b) => teamLevel(a.s) - teamLevel(b.s) || a.i - b.i);
+      if (!items.length) continue;
+      const group = document.createElement("div");
+      group.className = "team-group";
+      group.innerHTML = `<div class="tg-label">${label}</div>`;
+      const grid = document.createElement("div");
+      grid.className = "team-grid";
+      for (const { s, i } of items) {
+        const color = s.colore || config.colori[s.genere] || config.colori.femminile;
+        const sponsor = config.sponsor.find((x) => x.id === s.sponsor);
+        // il gruppo dice già genere e CSI: nel riquadro basta "Under 19", "Serie C"…
+        const short = s.nome.replace(/\s*\b(femminile|maschile|csi)\b/gi, "").trim() || s.nome;
+        const tile = document.createElement("button");
+        tile.className = `team-tile${i === post.squadraIdx ? " on" : ""}`;
+        tile.style.setProperty("--tile-color", color);
+        tile.innerHTML = `<span class="tt-name">${esc(short)}</span>
+          <span class="tt-sub">${esc(sponsor?.nome || s.nomeSquadra?.split("\n")[0] || "")}</span>`;
+        tile.title = s.nome;
+        tile.onclick = () => {
+          if (i !== post.squadraIdx) {
+            resetMatch();
+            applySquadra(i);
+          }
+          goStep(1);
+        };
+        grid.appendChild(tile);
+      }
+      group.appendChild(grid);
+      box.appendChild(group);
+    }
+  }
+  $("#newTeam").onclick = () => newSquadra();
 
   function fillSponsorSelect() {
     $("#sponsor").innerHTML =
@@ -386,10 +462,14 @@ export function mount(root) {
     applyAccent();
   }
 
+  let sponsorToken = 0;
   async function setSponsor(id) {
     post.sponsorId = id;
+    const token = ++sponsorToken;
     const s = config.sponsor.find((x) => x.id === id);
-    assets.sponsor = s ? await loadImage(s.file) : null;
+    const img = s ? await loadImage(s.file) : null;
+    if (token !== sponsorToken) return; // nel frattempo è stato scelto un altro sponsor
+    assets.sponsor = img;
     $("#sponsor").value = id;
     renderTeamCard();
     draw();
@@ -700,31 +780,62 @@ export function mount(root) {
   // 2. Partite
   // ---------------------------------------------------------------------------
 
+  /** Tab dell'elenco partite: "giocate" (anche senza risultato pubblicato) o "programma" */
+  let matchTab = "giocate";
+
+  /** Partita non ancora iniziata: conta anche l'ora, così quella di stasera è ancora "in programma" */
+  function isUpcoming(m) {
+    const now = new Date();
+    const hhmm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+    return m.date > localDateKey() || (m.date === localDateKey() && Boolean(m.time) && m.time > hhmm);
+  }
+
+  /** "Oggi", "Ieri", "Domani" oppure "sabato 5 dicembre" */
+  function dayLabel(date) {
+    const [y, mo, d] = date.split("-").map(Number);
+    const day = new Date(y, mo - 1, d);
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const diff = Math.round((day - today) / 864e5);
+    if (diff === 0) return "Oggi";
+    if (diff === -1) return "Ieri";
+    if (diff === 1) return "Domani";
+    return day.toLocaleDateString("it-IT", { weekday: "long", day: "numeric", month: "long" });
+  }
+
   function matchCard(m) {
     const casa = m.home_team.is_vbsm;
     const opp = oppTeamOf(m);
     const [v, o] = casa ? [m.home_setwin, m.away_setwin] : [m.away_setwin, m.home_setwin];
-    const [y, mo, d] = m.date.split("-").map(Number);
-    const wd = WEEKDAYS[new Date(y, mo - 1, d).getDay()];
     const logo = logoForTeam(opp);
     const squadra = post.squadraIdx >= 0 ? "" : config.squadre[squadraOf(m)]?.nome || deriveCategoria(m.campionato);
+    const future = !m.played && isUpcoming(m);
+    let res;
+    if (m.played) {
+      const win = v > o;
+      res = `<span class="m-score">${v}<i>-</i>${o}</span><span class="m-wl ${win ? "w" : "l"}">${win ? "Vinta" : "Persa"}</span>`;
+    } else if (future) {
+      res = `<span class="m-time">${esc(m.time || "—")}</span>`;
+    } else {
+      res = `<span class="m-pending" title="Risultato non pubblicato: lo inserisci tu">Da inserire</span>`;
+    }
     const el = document.createElement("button");
-    el.className = `match${m.id === post.matchId ? " active" : ""}`;
+    // le sconfitte non si pubblicano: restano selezionabili ma in secondo piano
+    const lost = m.played && v < o;
+    el.className = `match${m.id === post.matchId ? " active" : ""}${!m.played && !future ? " no-result" : ""}${lost ? " lost" : ""}`;
     el.dataset.id = m.id;
     el.innerHTML = `
-      <div class="m-date"><b>${d}</b><span>${MONTHS[mo - 1]}</span></div>
       <div class="m-logo">${logo ? `<img src="${logo}" alt="" onerror="this.remove()">` : ICON.shield}</div>
       <div class="m-main">
-        <div class="m-opp">${esc(opp.title)}</div>
-        <div class="m-meta">${casa ? ICON.home : ICON.away}${casa ? "Casa" : "Trasferta"} · ${wd}${m.time ? ` ${m.time}` : ""}${squadra ? ` · ${esc(squadra)}` : ""}</div>
+        <div class="m-opp" title="${esc(opp.title)}">${esc(opp.title)}</div>
+        <div class="m-meta">
+          <span class="m-side">${casa ? ICON.home : ICON.away}${casa ? "Casa" : "Trasferta"}</span>
+          ${m.played || !future ? (m.time ? `<span>${esc(m.time)}</span>` : "") : ""}
+          ${squadra ? `<span class="m-team">${esc(squadra)}</span>` : ""}
+          ${doneGare().has(m.gara) ? `<span class="m-done">✓ Fatto</span>` : ""}
+        </div>
       </div>
-      <div class="m-res">${
-        m.played
-          ? `<span class="m-score">${v}-${o}</span><span class="m-wl ${v > o ? "w" : "l"}">${v > o ? "V" : "P"}</span>`
-          : m.date > localDateKey()
-            ? `<span class="m-pending" title="Partita non ancora giocata">In programma</span>`
-            : `<span class="m-pending" title="Risultato non pubblicato: lo inserisci tu">Senza risultato</span>`
-      }</div>`;
+      <div class="m-res">${res}</div>`;
     el.onclick = () => selectMatch(m);
     return el;
   }
@@ -733,29 +844,43 @@ export function mount(root) {
     const box = $("#matches");
     if (!config) return;
     box.innerHTML = "";
+    $$("#matchTabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === matchTab));
     if (matchesLoading && !matches.length) {
+      $("#countGiocate").textContent = $("#countProgramma").textContent = "";
       box.innerHTML = '<div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div>';
       return;
     }
     const idx = post.squadraIdx;
     $("#champLink").hidden = idx < 0 || !matches.length;
+
+    // Giocate: anche quelle senza risultato pubblicato (frequenti nel CSI), il punteggio si inserisce a mano.
+    // Senza squadra scelta solo le ultime RECENT_DAYS e le prossime UPCOMING_DAYS, con la squadra tutta la stagione.
     const limit = new Date(Date.now() - RECENT_DAYS * 864e5).toISOString().slice(0, 10);
-    // Gare giocate (anche senza risultato pubblicato, frequente nel CSI) e gare in programma:
-    // senza squadra scelta solo le ultime RECENT_DAYS e le prossime UPCOMING_DAYS
-    const today = localDateKey();
     const horizon = new Date(Date.now() + UPCOMING_DAYS * 864e5).toISOString().slice(0, 10);
     const mine = idx >= 0 ? matches.filter((m) => squadraOf(m) === idx) : matches;
-    const past = mine.filter((m) => (m.played || m.date <= today) && (idx >= 0 || m.date >= limit));
+    const played = mine.filter((m) => (m.played || !isUpcoming(m)) && (idx >= 0 || m.date >= limit));
     const upcoming = mine
-      .filter((m) => !m.played && m.date > today && (idx >= 0 || m.date <= horizon))
+      .filter((m) => !m.played && isUpcoming(m) && (idx >= 0 || m.date <= horizon))
       .sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`));
-    const list = [...upcoming, ...past];
+    // nel contatore solo le partite da pubblicare (vinte o senza risultato), non le sconfitte
+    const isLost = (m) => {
+      if (!m.played) return false;
+      const casa = m.home_team.is_vbsm;
+      return (casa ? m.home_setwin : m.away_setwin) < (casa ? m.away_setwin : m.home_setwin);
+    };
+    $("#countGiocate").textContent = played.filter((m) => !isLost(m)).length || "";
+    $("#countProgramma").textContent = upcoming.length || "";
+    const list = matchTab === "giocate" ? played : upcoming;
 
     if (!list.length) {
       const s = config.squadre[idx];
       const empty = document.createElement("div");
       empty.className = "empty";
-      if (!matches.length) empty.innerHTML = "Nessun risultato scaricato.<br>Puoi inserire la partita a mano.";
+      if (!matches.length) empty.innerHTML = "Nessuna partita scaricata.<br>Puoi inserirla a mano.";
+      else if (matchTab === "programma")
+        empty.textContent = s
+          ? `Nessuna partita in programma per ${s.nome}.`
+          : `Nessuna partita nei prossimi ${UPCOMING_DAYS} giorni. Scegli una squadra per vedere tutta la stagione.`;
       else if (!s) empty.textContent = `Nessuna partita negli ultimi ${RECENT_DAYS} giorni. Scegli una squadra per vedere tutta la stagione.`;
       else {
         empty.innerHTML = `Nessuna gara trovata per <b>${esc(s.nome)}</b>.<br>Se nei risultati il campionato ha un altro nome, abbinalo:`;
@@ -764,21 +889,34 @@ export function mount(root) {
         b.innerHTML = `${ICON.link} Abbina campionato`;
         b.onclick = openChampDialog;
         empty.appendChild(b);
+        $("#champLink").hidden = true; // il bottone è già nel messaggio
       }
       box.appendChild(empty);
       return;
     }
-    const group = (title, items) => {
-      if (!items.length) return;
-      const h = document.createElement("div");
-      h.className = "m-group";
-      h.textContent = title;
-      box.appendChild(h);
-      items.forEach((m) => box.appendChild(matchCard(m)));
-    };
-    group("In programma", upcoming);
-    group("Giocate", past);
+
+    // raggruppate per giorno
+    let lastDay = null;
+    for (const m of list) {
+      if (m.date !== lastDay) {
+        lastDay = m.date;
+        const h = document.createElement("div");
+        h.className = "m-day";
+        h.textContent = dayLabel(m.date);
+        box.appendChild(h);
+      }
+      box.appendChild(matchCard(m));
+    }
   }
+
+  $$("#matchTabs button").forEach((b) => {
+    b.onclick = () => {
+      if (matchTab === b.dataset.tab) return;
+      matchTab = b.dataset.tab;
+      renderMatches();
+      $("#matches").scrollTop = 0;
+    };
+  });
 
   async function loadMatches(force = false) {
     const status = $("#matchesStatus");
@@ -798,6 +936,7 @@ export function mount(root) {
             campionato,
             alias: m.championship_alias || "",
             campId: m.championship_id || "",
+            gara: String(m.id),
             date: m.date,
             time: m.time,
             played: Boolean(m.played),
@@ -810,6 +949,7 @@ export function mount(root) {
         )
         .sort((a, b) => `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`));
       migrateAbbinamenti();
+      weekStart ||= defaultWeek();
       const when = new Date().toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" });
       status.textContent = `${matches.length} gare · aggiornato alle ${when}`;
     } catch (err) {
@@ -818,12 +958,13 @@ export function mount(root) {
     } finally {
       matchesLoading = false;
       renderMatches();
+      renderWeek();
       $("#refresh").disabled = false;
       $("#refresh").classList.remove("spin");
     }
   }
 
-  async function selectMatch(m) {
+  async function selectMatch(m, { quiet = false } = {}) {
     const idx = squadraOf(m);
     if (idx >= 0 && idx !== post.squadraIdx) applySquadra(idx);
     else if (idx < 0 && post.squadraIdx < 0) {
@@ -844,8 +985,11 @@ export function mount(root) {
     renderSets();
     await setOpponent(opp.title, opp.logo);
     $$(".match").forEach((el) => el.classList.toggle("active", el.dataset.id === m.id));
+    if (quiet) return;
+    // con risultato e logo dell'avversario già pronti si passa direttamente alla foto
+    goStep(m.played && post.opp.logo ? 3 : 2);
     if (!m.played) {
-      toast(m.date > localDateKey() ? "Partita in programma: inserisci i parziali dei set" : "Risultato non pubblicato: inserisci i parziali dei set");
+      toast(isUpcoming(m) ? "Partita in programma: inserisci i parziali dei set" : "Risultato non pubblicato: inserisci i parziali dei set");
       $("#setsGrid input")?.focus();
     }
   }
@@ -919,8 +1063,8 @@ export function mount(root) {
     renderSets();
     setOpponent("", null);
     $$(".match").forEach((el) => el.classList.remove("active"));
-    $("#stepOpp").scrollIntoView({ behavior: "smooth", block: "start" });
-    setTimeout(() => $("#oppName").focus(), 300);
+    goStep(2);
+    setTimeout(() => $("#oppName").focus(), 100);
   };
 
   $("#refresh").onclick = () => loadMatches(true);
@@ -1232,7 +1376,12 @@ export function mount(root) {
     canvas.style.touchAction = "none";
     $("#drop").classList.add("has-photo");
     $("#dropText").innerHTML = `<b>${esc(file.name || "Foto incollata")}</b><small>${img.width}×${img.height} · clicca per sostituirla</small>`;
+    if (mode === "settimana" && weekActiveId) {
+      weekPhotos.set(weekActiveId, { photo: post.photo, url });
+      renderWeek();
+    }
     draw();
+    autoFrame(post.photo);
   }
 
   function zoomPhoto(factor, cx = LAYOUT.photo.w / 2, cy = LAYOUT.photo.h / 2) {
@@ -1441,6 +1590,7 @@ export function mount(root) {
     if (!post.photo && !confirm("Non hai caricato la foto. Scaricare comunque?")) return;
     await downloadPng();
     toast("Immagine scaricata");
+    markPublished("scaricato");
   };
 
   $("#copy").onclick = async () => {
@@ -1469,6 +1619,7 @@ export function mount(root) {
       await navigator.clipboard?.writeText(buildCaption()).catch(() => {});
       await navigator.share({ files: [file] });
       toast("Didascalia copiata: incollala quando pubblichi");
+      markPublished("condiviso");
     } catch (err) {
       if (err?.name !== "AbortError") toast(`Condivisione non riuscita: ${err.message}`, true);
     }
@@ -1616,6 +1767,7 @@ export function mount(root) {
             : "Fatto! Il post è online.";
           igCaptionEdited = false;
           toast("Pubblicato su Instagram 🎉");
+          markPublished("instagram");
           break;
         }
       }
@@ -1627,6 +1779,597 @@ export function mount(root) {
       $("#igPublish").disabled = !igState.collegato;
     }
   };
+
+
+  // ---------------------------------------------------------------------------
+  // Storico dei post fatti (scaricati, condivisi o pubblicati)
+  // ---------------------------------------------------------------------------
+
+  let storico = [];
+  const doneGare = () => new Set(storico.map((v) => v.gara).filter(Boolean));
+
+  async function loadStorico() {
+    try {
+      storico = (await api("/api/post/storico")).voci || [];
+    } catch {
+      storico = [];
+    }
+  }
+
+  const currentGara = () => matches.find((x) => x.id === post.matchId)?.gara || null;
+
+  /** Segna il post attuale come fatto, con una copia JPEG dell'immagine */
+  async function markPublished(canale) {
+    const [v, o] = wins();
+    const gara = currentGara();
+    drawNow();
+    try {
+      const { voce } = await postJson("/api/post/storico", {
+        gara,
+        data: post.date,
+        squadra: config.squadre[post.squadraIdx]?.nome || post.categoria || post.vbsmLines.join(" "),
+        avversario: post.opp.name,
+        risultato: `${v}-${o}`,
+        canale,
+        dataUrl: canvas.toDataURL("image/jpeg", 0.88),
+      });
+      if (voce) storico = [voce, ...storico.filter((x) => !gara || x.gara !== gara)];
+      renderMatches();
+      renderWeek();
+    } catch (err) {
+      toast(`Storico non aggiornato: ${err.message}`, true);
+    }
+  }
+
+  const CANALI = { scaricato: "Scaricato", condiviso: "Condiviso", instagram: "Instagram" };
+
+  function renderStorico() {
+    const q = norm($("#storicoSearch").value);
+    const box = $("#storicoGrid");
+    const list = storico.filter((v) => !q || norm(`${v.squadra} ${v.avversario}`).includes(q));
+    if (!list.length) {
+      box.innerHTML = `<div class="empty">${storico.length ? "Nessun post trovato." : "Ancora nessun post: quelli che scarichi o pubblichi compariranno qui."}</div>`;
+      return;
+    }
+    box.innerHTML = "";
+    for (const v of list) {
+      const el = document.createElement("div");
+      el.className = "st-item";
+      const [y, mo, d] = (v.data || v.creato.slice(0, 10)).split("-").map(Number);
+      el.innerHTML = `
+        ${v.immagine ? `<a class="st-img" href="${esc(v.immagine)}" target="_blank" rel="noopener"><img src="${esc(v.immagine)}" alt="" loading="lazy"></a>` : `<div class="st-img empty-img">${ICON.shield}</div>`}
+        <div class="st-main">
+          <b>${esc(v.squadra)}</b>
+          <span>${esc(v.risultato)} · ${esc(v.avversario || "—")}</span>
+          <small>${d} ${MONTHS[mo - 1]} ${y} · ${esc(CANALI[v.canale] || v.canale)}</small>
+        </div>
+        <button class="icon-btn st-del" title="Togli dallo storico"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>`;
+      el.querySelector(".st-del").onclick = async () => {
+        if (!confirm(`Togliere "${v.squadra} – ${v.avversario}" dai post fatti?`)) return;
+        try {
+          await api(`/api/post/storico?id=${encodeURIComponent(v.id)}`, { method: "DELETE" });
+          storico = storico.filter((x) => x.id !== v.id);
+          renderStorico();
+          renderMatches();
+          renderWeek();
+        } catch (err) {
+          toast(err.message, true);
+        }
+      };
+      box.appendChild(el);
+    }
+  }
+
+  const openStorico = async () => {
+    $("#storicoSearch").value = "";
+    renderStorico();
+    $("#storicoDlg").showModal();
+    await loadStorico();
+    renderStorico();
+  };
+  $("#storicoBtn").onclick = openStorico;
+  $("#storicoBtnM").onclick = openStorico;
+  $("#storicoClose").onclick = () => $("#storicoDlg").close();
+  $("#storicoSearch").oninput = renderStorico;
+
+  // ---------------------------------------------------------------------------
+  // Settimana: le vittorie della settimana, pronte, manca solo la foto
+  // ---------------------------------------------------------------------------
+
+  let mode = "singolo";
+  let weekStart = null; // lunedì (Date, ore 0)
+  let weekActiveId = null;
+  /** Foto scelte per le partite della settimana: id partita → { photo, url } */
+  const weekPhotos = new Map();
+
+  const dateKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  function mondayOf(d) {
+    const x = new Date(d);
+    x.setHours(0, 0, 0, 0);
+    x.setDate(x.getDate() - ((x.getDay() + 6) % 7));
+    return x;
+  }
+  const vbsmWon = (m) => {
+    if (!m.played) return false;
+    const casa = m.home_team.is_vbsm;
+    return (casa ? m.home_setwin : m.away_setwin) > (casa ? m.away_setwin : m.home_setwin);
+  };
+
+  /** Vittorie e gare senza risultato della settimana mostrata */
+  function weekItems(start = weekStart) {
+    if (!start) return { wins: [], pending: [] };
+    const end = new Date(start);
+    end.setDate(end.getDate() + 6);
+    const [a, b] = [dateKey(start), dateKey(end)];
+    const inWeek = matches.filter((m) => m.date >= a && m.date <= b);
+    const byDate = (x, y) => `${x.date} ${x.time}`.localeCompare(`${y.date} ${y.time}`);
+    return {
+      wins: inWeek.filter(vbsmWon).sort(byDate),
+      pending: inWeek.filter((m) => !m.played && !isUpcoming(m)).sort(byDate),
+    };
+  }
+
+  /** Settimana iniziale: quella corrente, o la precedente se a inizio settimana non ci sono ancora vittorie */
+  function defaultWeek() {
+    const now = mondayOf(new Date());
+    if (weekItems(now).wins.length || new Date().getDay() > 3 || new Date().getDay() === 0) return now;
+    const prev = new Date(now);
+    prev.setDate(prev.getDate() - 7);
+    return prev;
+  }
+
+  function weekCard(m, pending = false) {
+    const casa = m.home_team.is_vbsm;
+    const opp = oppTeamOf(m);
+    const idx = squadraOf(m);
+    const s = config.squadre[idx];
+    const color = s ? s.colore || config.colori[s.genere] : "var(--muted)";
+    const [v, o] = casa ? [m.home_setwin, m.away_setwin] : [m.away_setwin, m.home_setwin];
+    const [y, mo, d] = m.date.split("-").map(Number);
+    const wd = WEEKDAYS[new Date(y, mo - 1, d).getDay()];
+    const shot = weekPhotos.get(m.id);
+    const done = doneGare().has(m.gara);
+    const el = document.createElement("div");
+    el.className = `w-item${m.id === weekActiveId ? " active" : ""}${shot ? " ready" : ""}${done ? " done" : ""}${pending ? " pending" : ""}`;
+    el.style.setProperty("--tile-color", color);
+    el.innerHTML = `
+      <div class="w-photo" title="${pending ? "" : "Trascina qui la foto"}">${shot ? `<img src="${shot.url}" alt="">` : pending ? ICON.shield : `<svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>`}</div>
+      <div class="w-main">
+        <div class="w-team">${esc(s?.nome || deriveCategoria(m.campionato) || m.campionato)}</div>
+        <div class="w-opp" title="${esc(opp.title)}">${casa ? "vs" : "@"} ${esc(opp.title)}</div>
+        <div class="w-meta">${wd} ${d} ${MONTHS[mo - 1]} · ${casa ? "casa" : "trasferta"}</div>
+      </div>
+      <div class="w-res">
+        ${pending ? `<span class="m-pending">Da inserire</span>` : `<span class="m-score">${v}<i>-</i>${o}</span>`}
+        <span class="w-status">${done ? "✓ Fatto" : pending ? "" : shot ? "Pronta" : "Manca la foto"}</span>
+      </div>`;
+    el.onclick = () => (pending ? openPending(m) : openWeekItem(m));
+    if (!pending) {
+      // tocco sul riquadro della foto: si sceglie subito il file (deve partire nello stesso tocco)
+      el.querySelector(".w-photo").onclick = (e) => {
+        e.stopPropagation();
+        $("#photoInput").click();
+        openWeekItem(m);
+      };
+      el.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        el.classList.add("over");
+      });
+      el.addEventListener("dragleave", () => el.classList.remove("over"));
+      el.addEventListener("drop", async (e) => {
+        e.preventDefault();
+        el.classList.remove("over");
+        const file = e.dataTransfer.files[0];
+        await openWeekItem(m);
+        if (file) await setPhoto(file);
+      });
+    }
+    return el;
+  }
+
+  function renderWeek() {
+    if (!config) return;
+    if (!weekStart && matches.length) weekStart = defaultWeek();
+    const thisWeek = weekItems(mondayOf(new Date()));
+    $("#weekCount").textContent = thisWeek.wins.filter((m) => !doneGare().has(m.gara)).length || "";
+    if (mode !== "settimana") return;
+    const box = $("#weekList");
+    box.innerHTML = "";
+    if (!weekStart) {
+      box.innerHTML = matchesLoading ? '<div class="skeleton"></div><div class="skeleton"></div>' : '<div class="empty">Risultati non disponibili.</div>';
+      return;
+    }
+    const end = new Date(weekStart);
+    end.setDate(end.getDate() + 6);
+    const fmt = (d) => `${d.getDate()} ${MONTHS[d.getMonth()]}`;
+    const current = dateKey(weekStart) === dateKey(mondayOf(new Date()));
+    $("#weekLabel").textContent = current ? `Questa settimana · ${fmt(weekStart)} – ${fmt(end)}` : `${fmt(weekStart)} – ${fmt(end)}`;
+    const { wins: list, pending } = weekItems();
+    const ready = list.filter((m) => weekPhotos.has(m.id)).length;
+    $("#weekSub").textContent = list.length
+      ? `${list.length} ${list.length === 1 ? "vittoria" : "vittorie"} · ${ready} ${ready === 1 ? "pronta" : "pronte"}`
+      : "Nessuna vittoria";
+    $("#weekNext").disabled = weekStart >= mondayOf(new Date());
+    if (!list.length && !pending.length) {
+      box.innerHTML = '<div class="empty">Nessuna vittoria in questa settimana.</div>';
+    }
+    if (list.length) {
+      const hint = document.createElement("p");
+      hint.className = "hint w-hint";
+      hint.textContent = "Tocca il riquadro della foto per sceglierla, oppure trascinala sulla riga o incollala con Ctrl+V.";
+      box.appendChild(hint);
+      list.forEach((m) => box.appendChild(weekCard(m)));
+    }
+    if (pending.length) {
+      const h = document.createElement("div");
+      h.className = "m-day";
+      h.textContent = "Senza risultato";
+      box.appendChild(h);
+      pending.forEach((m) => box.appendChild(weekCard(m, true)));
+    }
+    $("#weekExportLabel").textContent = ready ? `Scarica ${ready === 1 ? "il post pronto" : `i ${ready} post pronti`}` : "Aggiungi le foto per scaricare";
+    $("#weekExport").disabled = !ready;
+  }
+
+  /** Mostra (o toglie) una foto già scelta, senza ricaricarla */
+  const DROP_TEXT = $("#dropText").innerHTML;
+  function applyPhotoState(shot) {
+    post.photo = shot?.photo || null;
+    $("#photoTools").hidden = !shot;
+    $("#photoThumb").hidden = !shot;
+    if (shot) $("#photoThumb").src = shot.url;
+    $("#drop").classList.toggle("has-photo", Boolean(shot));
+    $("#dropText").innerHTML = shot ? `<b>Foto scelta</b><small>clicca per sostituirla</small>` : DROP_TEXT;
+    $("#faceStatus").textContent = "";
+    canvas.style.touchAction = shot ? "none" : "";
+    draw();
+  }
+
+  async function openWeekItem(m) {
+    weekActiveId = m.id;
+    await selectMatch(m, { quiet: true });
+    applyPhotoState(weekPhotos.get(m.id));
+    renderWeek();
+  }
+
+  /** Gara senza risultato: si apre nel post singolo per inserire i parziali */
+  async function openPending(m) {
+    setMode("singolo");
+    await selectMatch(m);
+  }
+
+  function setMode(next) {
+    mode = next;
+    const week = mode === "settimana";
+    $$("#modeSwitch button").forEach((b) => b.classList.toggle("on", b.dataset.mode === mode));
+    $("#weekView").hidden = !week;
+    $("#weekFoot").hidden = !week;
+    $("#stepper").hidden = week;
+    $(".panel-scroll").hidden = week;
+    $(".step-nav").hidden = week;
+    root.classList.toggle("week-mode", week);
+    if (!week) weekActiveId = null;
+    renderWeek();
+  }
+  $$("#modeSwitch button").forEach((b) => (b.onclick = () => setMode(b.dataset.mode)));
+  $("#weekPrev").onclick = () => {
+    weekStart = new Date(weekStart);
+    weekStart.setDate(weekStart.getDate() - 7);
+    renderWeek();
+  };
+  $("#weekNext").onclick = () => {
+    weekStart = new Date(weekStart);
+    weekStart.setDate(weekStart.getDate() + 7);
+    renderWeek();
+  };
+
+  // ZIP senza compressione (le PNG sono già compresse), per scaricare tutti i post insieme
+  const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  function crc32(bytes) {
+    let c = 0xffffffff;
+    for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  }
+  async function makeZip(files) {
+    const parts = [];
+    const central = [];
+    let offset = 0;
+    const now = new Date();
+    const time = (now.getHours() << 11) | (now.getMinutes() << 5) | Math.floor(now.getSeconds() / 2);
+    const date = ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
+    for (const f of files) {
+      const data = new Uint8Array(await f.blob.arrayBuffer());
+      const name = new TextEncoder().encode(f.name);
+      const crc = crc32(data);
+      const local = new DataView(new ArrayBuffer(30));
+      local.setUint32(0, 0x04034b50, true);
+      local.setUint16(4, 20, true);
+      local.setUint16(6, 0x0800, true);
+      local.setUint16(10, time, true);
+      local.setUint16(12, date, true);
+      local.setUint32(14, crc, true);
+      local.setUint32(18, data.length, true);
+      local.setUint32(22, data.length, true);
+      local.setUint16(26, name.length, true);
+      parts.push(local, name, data);
+      const cen = new DataView(new ArrayBuffer(46));
+      cen.setUint32(0, 0x02014b50, true);
+      cen.setUint16(4, 20, true);
+      cen.setUint16(6, 20, true);
+      cen.setUint16(8, 0x0800, true);
+      cen.setUint16(12, time, true);
+      cen.setUint16(14, date, true);
+      cen.setUint32(16, crc, true);
+      cen.setUint32(20, data.length, true);
+      cen.setUint32(24, data.length, true);
+      cen.setUint16(28, name.length, true);
+      cen.setUint32(42, offset, true);
+      central.push(cen, name);
+      offset += 30 + name.length + data.length;
+    }
+    const size = central.reduce((n, p) => n + p.byteLength, 0);
+    const end = new DataView(new ArrayBuffer(22));
+    end.setUint32(0, 0x06054b50, true);
+    end.setUint16(8, files.length, true);
+    end.setUint16(10, files.length, true);
+    end.setUint32(12, size, true);
+    end.setUint32(16, offset, true);
+    return new Blob([...parts, ...central, end], { type: "application/zip" });
+  }
+
+  function downloadBlob(blob, name) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+  }
+
+  $("#weekExport").onclick = async () => {
+    const ready = weekItems().wins.filter((m) => weekPhotos.has(m.id));
+    if (!ready.length) return;
+    const btn = $("#weekExport");
+    btn.disabled = true;
+    const back = weekActiveId && matches.find((m) => m.id === weekActiveId);
+    const files = [];
+    try {
+      for (const [i, m] of ready.entries()) {
+        $("#weekExportLabel").textContent = `Preparo ${i + 1} di ${ready.length}…`;
+        await openWeekItem(m);
+        await setSponsor(post.sponsorId);
+        const blob = await canvasBlob();
+        files.push({ name: `${fileName()}.png`, blob });
+        await markPublished("scaricato");
+      }
+      const mobileShare =
+        window.matchMedia("(max-width: 900px)").matches &&
+        navigator.canShare?.({ files: files.map((f) => new File([f.blob], f.name, { type: "image/png" })) });
+      if (files.length === 1) downloadBlob(files[0].blob, files[0].name);
+      else if (mobileShare) {
+        await navigator.share({ files: files.map((f) => new File([f.blob], f.name, { type: "image/png" })) }).catch(() => {});
+      } else downloadBlob(await makeZip(files), `post-vbsm-${dateKey(weekStart)}.zip`);
+      toast(files.length === 1 ? "Post scaricato" : `${files.length} post scaricati`);
+    } catch (err) {
+      toast(`Esportazione non riuscita: ${err.message}`, true);
+    } finally {
+      if (back) await openWeekItem(back);
+      btn.disabled = false;
+      renderWeek();
+    }
+  };
+
+  // ---------------------------------------------------------------------------
+  // Inquadratura automatica sui volti (face-api, caricato solo al primo uso)
+  // ---------------------------------------------------------------------------
+
+  const FACE_BASE = "/api/post/assets/modelli";
+  let faceApi = null;
+  function loadFaceApi() {
+    faceApi ||= (async () => {
+      const lib = await import(/* webpackIgnore: true */ `${FACE_BASE}/face-api.esm.js`);
+      await lib.tf.setBackend("webgl").catch(() => lib.tf.setBackend("cpu"));
+      await lib.tf.ready();
+      await lib.nets.ssdMobilenetv1.loadFromUri(FACE_BASE);
+      return lib;
+    })().catch((err) => {
+      faceApi = null;
+      throw err;
+    });
+    return faceApi;
+  }
+
+  async function detectFaces(img) {
+    const lib = await loadFaceApi();
+    // foto grandi ridotte: più veloce e i volti restano riconoscibili
+    const k = Math.min(1, 1600 / Math.max(img.width, img.height));
+    const c = document.createElement("canvas");
+    c.width = Math.round(img.width * k);
+    c.height = Math.round(img.height * k);
+    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+    const found = await lib.detectAllFaces(c, new lib.SsdMobilenetv1Options({ minConfidence: 0.35, maxResults: 80 }));
+    return found.map((f) => ({ x: f.box.x / k, y: f.box.y / k, w: f.box.width / k, h: f.box.height / k }));
+  }
+
+  /** Centra la foto sui volti: tutti dentro, nella parte sopra lo strappo, senza zoom eccessivo */
+  function frameOnFaces(p, faces) {
+    if (!faces.length) return 0;
+    const heights = faces.map((f) => f.h).sort((a, b) => a - b);
+    const med = heights[Math.floor(heights.length / 2)];
+    // i volti molto più piccoli degli altri sono il pubblico sullo sfondo
+    const team = faces.filter((f) => f.h >= med * 0.55);
+    const box = {
+      l: Math.min(...team.map((f) => f.x)) - med * 1.2,
+      r: Math.max(...team.map((f) => f.x + f.w)) + med * 1.2,
+      t: Math.min(...team.map((f) => f.y)) - med * 0.9,
+      b: Math.max(...team.map((f) => f.y + f.h)) + med * 2.2,
+    };
+    const W = LAYOUT.photo.w;
+    const visible = LAYOUT.photo.h * 0.86; // sotto, la foto è coperta dallo strappo
+    const min = coverScale(p.img);
+    const fit = Math.min(W / (box.r - box.l), visible / (box.b - box.t));
+    p.scale = Math.max(min, Math.min(fit, min * 1.8));
+    p.x = W / 2 - ((box.l + box.r) / 2) * p.scale;
+    p.y = visible / 2 - ((box.t + box.b) / 2) * p.scale;
+    clampPhoto(p);
+    $("#zoom").value = Math.round((p.scale / min) * 100);
+    return team.length;
+  }
+
+  /** auto: si applica solo se intanto la foto non è stata spostata a mano */
+  async function autoFrame(p, auto = true) {
+    if (!p?.img) return;
+    const before = `${p.x}|${p.y}|${p.scale}`;
+    const status = $("#faceStatus");
+    status.textContent = "Cerco i volti per inquadrare la foto…";
+    try {
+      p.faces ||= await detectFaces(p.img);
+      if (auto && `${p.x}|${p.y}|${p.scale}` !== before) {
+        if (p === post.photo) status.textContent = "";
+        return;
+      }
+      const n = frameOnFaces(p, p.faces);
+      if (p === post.photo) {
+        status.textContent = n ? `Inquadrata su ${n} ${n === 1 ? "volto" : "volti"} · puoi sempre spostarla` : "Nessun volto trovato: inquadra a mano";
+        draw();
+      }
+    } catch (err) {
+      console.error("Riconoscimento volti:", err);
+      if (p === post.photo) status.textContent = "Inquadratura automatica non disponibile";
+    }
+  }
+  $("#faceFrame").onclick = () => autoFrame(post.photo, false);
+
+  // ---------------------------------------------------------------------------
+  // Avvisi delle vittorie (notifiche del browser)
+  // ---------------------------------------------------------------------------
+
+  const pushSupported = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  const isIos = /iPhone|iPad|iPod/.test(navigator.userAgent);
+
+  const urlKey = (base64) => {
+    const raw = atob(base64.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (base64.length % 4)) % 4));
+    return Uint8Array.from(raw, (c) => c.charCodeAt(0));
+  };
+
+  async function currentSubscription() {
+    if (!pushSupported) return null;
+    const reg = await navigator.serviceWorker.getRegistration("/admin/");
+    return (await reg?.pushManager.getSubscription()) || null;
+  }
+
+  async function refreshPush() {
+    const sub = await currentSubscription().catch(() => null);
+    const active = Boolean(sub) && Notification.permission === "granted";
+    for (const b of [$("#pushBtn"), $("#pushBtnM")]) b.classList.toggle("on", active);
+    if (!$("#pushDlg").open) return active;
+    const state = $("#pushState");
+    const hint = $("#pushHint");
+    hint.textContent = "";
+    if (!pushSupported) {
+      state.className = "push-state off";
+      state.textContent = "Notifiche non disponibili in questo browser";
+      hint.textContent = isIos
+        ? "Su iPhone: apri il sito con Safari, tocca Condividi → Aggiungi alla schermata Home, poi apri il generatore dall'icona e attiva qui gli avvisi."
+        : "Prova con Chrome, Edge o Firefox.";
+      $("#pushToggle").hidden = true;
+      $("#pushTest").hidden = true;
+      return active;
+    }
+    $("#pushToggle").hidden = false;
+    if (Notification.permission === "denied") {
+      state.className = "push-state off";
+      state.textContent = "Notifiche bloccate per questo sito";
+      hint.textContent = "Riattivale dalle impostazioni del browser (icona accanto all'indirizzo → Notifiche), poi riprova.";
+    } else {
+      state.className = `push-state ${active ? "on" : "off"}`;
+      state.textContent = active ? "Attivi su questo dispositivo" : "Non attivi su questo dispositivo";
+    }
+    $("#pushToggle").textContent = active ? "Disattiva su questo dispositivo" : "Attiva su questo dispositivo";
+    $("#pushToggle").className = active ? "btn" : "btn primary";
+    $("#pushTest").hidden = !active;
+    return active;
+  }
+
+  const openPush = () => {
+    $("#pushDlg").showModal();
+    refreshPush();
+  };
+  $("#pushBtn").onclick = openPush;
+  $("#pushBtnM").onclick = openPush;
+  $("#pushClose").onclick = () => $("#pushDlg").close();
+
+  $("#pushToggle").onclick = async () => {
+    const btn = $("#pushToggle");
+    btn.disabled = true;
+    try {
+      const sub = await currentSubscription();
+      if (sub && Notification.permission === "granted") {
+        await api("/api/post/push", {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ endpoint: sub.endpoint }),
+        }).catch(() => {});
+        await sub.unsubscribe();
+        toast("Avvisi disattivati su questo dispositivo");
+      } else {
+        if ((await Notification.requestPermission()) !== "granted") throw new Error("permesso negato");
+        const reg = await navigator.serviceWorker.register("/api/post/sw.js", { scope: "/admin/" });
+        await navigator.serviceWorker.ready;
+        const { publicKey } = await api("/api/post/push");
+        const fresh =
+          (await reg.pushManager.getSubscription()) ||
+          (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlKey(publicKey) }));
+        await postJson("/api/post/push", { subscription: fresh.toJSON() });
+        await postJson("/api/post/push", { prova: fresh.toJSON() }).catch(() => {});
+        toast("Avvisi attivi: ti ho mandato una notifica di prova");
+      }
+    } catch (err) {
+      toast(`Avvisi non attivati: ${err.message}`, true);
+    } finally {
+      btn.disabled = false;
+      refreshPush();
+    }
+  };
+
+  $("#pushTest").onclick = async () => {
+    try {
+      const sub = await currentSubscription();
+      if (!sub) throw new Error("questo dispositivo non è iscritto");
+      await postJson("/api/post/push", { prova: sub.toJSON() });
+      toast("Notifica di prova inviata");
+    } catch (err) {
+      toast(`Prova non riuscita: ${err.message}`, true);
+    }
+  };
+
+  /** Link della notifica (/admin/post?gara=…): apre il post della partita, con i parziali della diretta se servono */
+  async function openFromUrl() {
+    const params = new URLSearchParams(location.search);
+    const gara = params.get("gara");
+    if (!gara) return;
+    history.replaceState(null, "", location.pathname);
+    const m = matches.find((x) => x.gara === gara);
+    if (!m) return toast("Partita non ancora nel calendario: riprova tra qualche minuto", true);
+    setMode("singolo");
+    await selectMatch(m, { quiet: true });
+    if (!m.played) {
+      const live = await api("/api/fipav/live").catch(() => null);
+      const l = live?.matches?.find((x) => x.id === gara);
+      if (l?.status === "terminata" && l.sets.length) {
+        post.sets = l.sets.map((s) => (post.lato === "casa" ? [s.home, s.away] : [s.away, s.home]));
+        renderSets();
+      }
+    }
+    goStep(3);
+    toast("Post pronto: aggiungi la foto");
+  }
 
   // ---------------------------------------------------------------------------
   // Avvio
@@ -1664,7 +2407,13 @@ export function mount(root) {
     fillVbsmForm();
     renderSets();
     refreshOpponentLogo();
-    loadMatches(false);
+    goStep(0);
+    loadStorico().then(() => {
+      renderMatches();
+      renderWeek();
+    });
+    refreshPush();
+    loadMatches(false).then(openFromUrl);
   })();
 
   return () => {
