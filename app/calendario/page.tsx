@@ -114,6 +114,14 @@ export default function CalendarioPage() {
           Object.entries(payload).filter(([, matches]) => Array.isArray(matches))
         ) as APIResponse
         setData(safeData)
+
+        // Di default la settimana corrente; se non ha partite, la prima successiva che ne ha
+        const weeks = Array.from(new Set(Object.values(safeData).flat().map(m => getWeekRange(m.date))))
+        const current = getWeekRange(todayKey())
+        const initialWeek = weeks.includes(current)
+          ? current
+          : weeks.filter(w => weekStart(w) > weekStart(current)).sort((a, b) => weekStart(a) - weekStart(b))[0]
+        if (initialWeek) setSettimanaFiltro(prev => (prev === "Tutte le Settimane" ? initialWeek : prev))
       })
       .catch(error => {
         console.error(error)
