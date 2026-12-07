@@ -8,7 +8,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ path
   if (!isAuthenticated(req)) return NextResponse.json({ error: "Non autorizzato" }, { status: 401 })
   const { path: parts } = await params
   // immagini del template, più libreria e modello del riconoscimento dei volti in modelli/
-  const valid = parts.every((p) => /^[a-z0-9_-]+(\.(png|js|json|bin))?$/.test(p))
+  // (nomi con più punti, es. face-api.esm.js; nessun segmento può iniziare con un punto)
+  const valid = parts.every((p) => /^[a-z0-9_-]+(\.[a-z0-9_-]+)*$/.test(p) && (!p.includes(".") || /\.(png|js|json|bin)$/.test(p)))
   const file = valid ? safeJoin(POST_ASSETS_DIR, ...parts) : null
   if (!file) return NextResponse.json({ error: "Non trovato" }, { status: 404 })
   try {
