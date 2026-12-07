@@ -10,7 +10,7 @@ import {
   type RvlTeam,
 } from "@/lib/matches-data";
 
-// Calendario delle partite VBSM, usato da /api/fipav e dal controllo delle vittorie (lib/match-watcher.ts).
+// Calendario delle partite VBSM, usato da /api/fipav.
 // Fonti: campionati FIPAV da Risultati Volley Live, campionati CSI da tuttoincodice.com (vedi lib/fipav-source.ts)
 
 const REQUEST_TIMEOUT_MS = 20_000;

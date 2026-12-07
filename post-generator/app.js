@@ -2357,109 +2357,7 @@ export function mount(root) {
   }
   $("#faceFrame").onclick = () => autoFrame(post.photo, false);
 
-  // ---------------------------------------------------------------------------
-  // Avvisi delle vittorie (notifiche del browser)
-  // ---------------------------------------------------------------------------
-
-  const pushSupported = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
-  const isIos = /iPhone|iPad|iPod/.test(navigator.userAgent);
-
-  const urlKey = (base64) => {
-    const raw = atob(base64.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (base64.length % 4)) % 4));
-    return Uint8Array.from(raw, (c) => c.charCodeAt(0));
-  };
-
-  async function currentSubscription() {
-    if (!pushSupported) return null;
-    const reg = await navigator.serviceWorker.getRegistration("/admin/");
-    return (await reg?.pushManager.getSubscription()) || null;
-  }
-
-  async function refreshPush() {
-    const sub = await currentSubscription().catch(() => null);
-    const active = Boolean(sub) && Notification.permission === "granted";
-    $("#pushBtn").classList.toggle("on", active);
-    if (!$("#pushDlg").open) return active;
-    const state = $("#pushState");
-    const hint = $("#pushHint");
-    hint.textContent = "";
-    if (!pushSupported) {
-      state.className = "push-state off";
-      state.textContent = "Notifiche non disponibili in questo browser";
-      hint.textContent = isIos
-        ? "Su iPhone: apri il sito con Safari, tocca Condividi → Aggiungi alla schermata Home, poi apri il generatore dall'icona e attiva qui gli avvisi."
-        : "Prova con Chrome, Edge o Firefox.";
-      $("#pushToggle").hidden = true;
-      $("#pushTest").hidden = true;
-      return active;
-    }
-    $("#pushToggle").hidden = false;
-    if (Notification.permission === "denied") {
-      state.className = "push-state off";
-      state.textContent = "Notifiche bloccate per questo sito";
-      hint.textContent = "Riattivale dalle impostazioni del browser (icona accanto all'indirizzo → Notifiche), poi riprova.";
-    } else {
-      state.className = `push-state ${active ? "on" : "off"}`;
-      state.textContent = active ? "Attivi su questo dispositivo" : "Non attivi su questo dispositivo";
-    }
-    $("#pushToggle").textContent = active ? "Disattiva su questo dispositivo" : "Attiva su questo dispositivo";
-    $("#pushToggle").className = active ? "btn" : "btn primary";
-    $("#pushTest").hidden = !active;
-    return active;
-  }
-
-  const openPush = () => {
-    $("#pushDlg").showModal();
-    refreshPush();
-  };
-  $("#pushBtn").onclick = openPush;
-  $("#pushClose").onclick = () => $("#pushDlg").close();
-
-  $("#pushToggle").onclick = async () => {
-    const btn = $("#pushToggle");
-    btn.disabled = true;
-    try {
-      const sub = await currentSubscription();
-      if (sub && Notification.permission === "granted") {
-        await api("/api/post/push", {
-          method: "DELETE",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ endpoint: sub.endpoint }),
-        }).catch(() => {});
-        await sub.unsubscribe();
-        toast("Avvisi disattivati su questo dispositivo");
-      } else {
-        if ((await Notification.requestPermission()) !== "granted") throw new Error("permesso negato");
-        const reg = await navigator.serviceWorker.register("/api/post/sw.js", { scope: "/admin/" });
-        await navigator.serviceWorker.ready;
-        const { publicKey } = await api("/api/post/push");
-        const fresh =
-          (await reg.pushManager.getSubscription()) ||
-          (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlKey(publicKey) }));
-        await postJson("/api/post/push", { subscription: fresh.toJSON() });
-        await postJson("/api/post/push", { prova: fresh.toJSON() }).catch(() => {});
-        toast("Avvisi attivi: ti ho mandato una notifica di prova");
-      }
-    } catch (err) {
-      toast(`Avvisi non attivati: ${err.message}`, true);
-    } finally {
-      btn.disabled = false;
-      refreshPush();
-    }
-  };
-
-  $("#pushTest").onclick = async () => {
-    try {
-      const sub = await currentSubscription();
-      if (!sub) throw new Error("questo dispositivo non è iscritto");
-      await postJson("/api/post/push", { prova: sub.toJSON() });
-      toast("Notifica di prova inviata");
-    } catch (err) {
-      toast(`Prova non riuscita: ${err.message}`, true);
-    }
-  };
-
-  /** Link della notifica (/admin/post?gara=…): apre il post della partita, con i parziali della diretta se servono */
+  /** Link diretto (/admin/post?gara=…): apre il post della partita, con i parziali della diretta se servono */
   async function openFromUrl() {
     const params = new URLSearchParams(location.search);
     const gara = params.get("gara");
@@ -2525,7 +2423,8 @@ export function mount(root) {
       renderMatches();
       renderWeek();
     });
-    refreshPush();
+    // gli avvisi sono stati tolti: si rimuove l'eventuale service worker registrato in precedenza
+    navigator.serviceWorker?.getRegistration("/admin/").then((r) => r?.unregister()).catch(() => {});
     loadMatches(false).then(openFromUrl);
   })();
 

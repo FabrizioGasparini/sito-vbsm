@@ -1,7 +1,7 @@
 import { FIPAV_COMMITTEE_IDS, RVL_BASE_URL } from "@/lib/fipav-source"
 import type { LiveMatch, LiveResponse } from "@/lib/matches-data"
 
-// Usato da /api/fipav/live e dal controllo delle vittorie (lib/match-watcher.ts)
+// Usato da /api/fipav/live
 
 /**
  * Partite in corso (e appena terminate) dei comitati FIPAV, con il punteggio set per set.

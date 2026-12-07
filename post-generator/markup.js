@@ -12,7 +12,6 @@ export const MARKUP = `
       </div>
       <div class="top-actions">
         <button class="icon-btn" id="storicoBtn" title="Post fatti" aria-label="Post fatti"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2"/></svg></button>
-        <button class="icon-btn" id="pushBtn" title="Avvisi vittorie sul telefono" aria-label="Avvisi vittorie"><svg viewBox="0 0 24 24"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10.3 20a2 2 0 0 0 3.4 0"/></svg></button>
         <div class="toolbar">
           <span class="file-hint" id="fileHint"></span>
           <button class="btn desktop-only" id="copy"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V4H4v12h4"/></svg>Copia</button>
@@ -222,24 +221,6 @@ export const MARKUP = `
         <button class="icon-btn" id="storicoClose" title="Chiudi"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
       </header>
       <div class="storico-grid" id="storicoGrid"></div>
-    </div>
-  </dialog>
-  <!-- Avvisi delle vittorie -->
-  <dialog id="pushDlg">
-    <div class="dlg">
-      <header>
-        <h3>Avvisi vittorie</h3>
-        <button class="icon-btn" id="pushClose" title="Chiudi" style="margin-left:auto"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
-      </header>
-      <div class="dlg-body push-body">
-        <p>Quando una squadra VBSM vince (appena la partita finisce in diretta, oppure quando esce il risultato) arriva una notifica: toccandola si apre il post già compilato, manca solo la foto.</p>
-        <div class="push-state" id="pushState"></div>
-        <p class="hint" id="pushHint"></p>
-      </div>
-      <footer>
-        <button class="btn" id="pushTest" hidden>Invia una prova</button>
-        <button class="btn primary" id="pushToggle">Attiva su questo dispositivo</button>
-      </footer>
     </div>
   </dialog>
   <!-- Archivio squadre avversarie -->
